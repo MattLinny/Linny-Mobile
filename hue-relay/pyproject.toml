@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hue-relay"
+version = "0.1.0"
+description = "Low-latency Art-Net/sACN to Philips Hue Entertainment relay, for driving Hue bulbs from Lightkey"
+requires-python = ">=3.10"
+dependencies = [
+    "cryptography>=42",
+    "tomli>=2; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+hue-relay = "hue_relay.cli:main"
+
+[tool.setuptools]
+packages = ["hue_relay"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
