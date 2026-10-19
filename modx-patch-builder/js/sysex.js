@@ -1,0 +1,182 @@
+// Pure SysEx builders / parsers for the Yamaha MODX. No DOM or Web MIDI access, so this
+// module runs unchanged in the browser and under `node --test`.
+//
+// All builders return plain arrays of byte values (0x00–0xFF) including F0 and F7.
+// `deviceNumber` is the raw `n` nibble (0–15) of the MIDI Device Number.
+
+import { SYSEX, MESSAGE_TYPE } from './modx-map.js';
+
+const { START, END, YAMAHA_ID, GROUP_ID, MODEL_ID } = SYSEX;
+
+const MAX_BYTE_COUNT = 0x3fff; // two 7-bit bytes
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+function assertDeviceNumber(n) {
+  if (!Number.isInteger(n) || n < 0 || n > 0x0f) {
+    throw new RangeError(`Device number must be an integer 0–15, got ${n}`);
+  }
+}
+
+function assertDataByte(value, what) {
+  if (!Number.isInteger(value) || value < 0 || value > 0x7f) {
+    throw new RangeError(`${what} must be an integer 0x00–0x7F, got ${value}`);
+  }
+}
+
+function assertAddress(address) {
+  if (!Array.isArray(address) || address.length !== 3) {
+    throw new TypeError('Address must be an array of 3 bytes [high, mid, low]');
+  }
+  address.forEach((b, i) => assertDataByte(b, `Address byte ${i}`));
+}
+
+function assertData(data) {
+  if (!Array.isArray(data) || data.length === 0) {
+    throw new TypeError('Data must be a non-empty array of bytes');
+  }
+  data.forEach((b, i) => assertDataByte(b, `Data byte ${i}`));
+}
+
+// ---------------------------------------------------------------------------
+// Builders
+// ---------------------------------------------------------------------------
+
+function header(type, deviceNumber) {
+  assertDeviceNumber(deviceNumber);
+  return [START, YAMAHA_ID, (type << 4) | deviceNumber, ...GROUP_ID];
+}
+
+/** F0 43 1n 7F 1C 07 aH aM aL dd... F7 */
+export function buildParameterChange(deviceNumber, address, data) {
+  assertAddress(address);
+  assertData(data);
+  return [...header(MESSAGE_TYPE.PARAMETER_CHANGE, deviceNumber), MODEL_ID, ...address, ...data, END];
+}
+
+/** F0 43 3n 7F 1C 07 aH aM aL F7 */
+export function buildParameterRequest(deviceNumber, address) {
+  assertAddress(address);
+  return [...header(MESSAGE_TYPE.PARAMETER_REQUEST, deviceNumber), MODEL_ID, ...address, END];
+}
+
+/** F0 43 2n 7F 1C 07 aH aM aL F7 */
+export function buildDumpRequest(deviceNumber, address) {
+  assertAddress(address);
+  return [...header(MESSAGE_TYPE.DUMP_REQUEST, deviceNumber), MODEL_ID, ...address, END];
+}
+
+// --- Bulk Dump -------------------------------------------------------------
+//
+// F0 43 0n 7F 1C [count MSB] [count LSB] 07 aH aM aL dd... [checksum] F7
+//
+// UNVERIFIED CONVENTIONS (the Data List text is reported to be wrong on this; see
+// docs/midi-notes.md). Both live in the two functions below so a captured MODX dump can
+// correct them in one place — use parseBulkDump() on a real dump to check.
+//
+//  * Byte count  = Model ID + 3 address bytes + data bytes (everything between the count
+//                  and the checksum). Yamaha convention; not confirmed for the MODX.
+//  * Checksum    = two's complement (mod 128) of the sum of Model ID, address and data.
+//                  The Byte Count is NOT included, the Model ID IS (forum report).
+
+export function bulkByteCount(dataLength) {
+  return 1 + 3 + dataLength;
+}
+
+export function bulkDumpChecksum(address, data) {
+  assertAddress(address);
+  assertData(data);
+  const sum = [MODEL_ID, ...address, ...data].reduce((acc, b) => acc + b, 0);
+  return -sum & 0x7f;
+}
+
+export function buildBulkDump(deviceNumber, address, data) {
+  assertAddress(address);
+  assertData(data);
+  const count = bulkByteCount(data.length);
+  if (count > MAX_BYTE_COUNT) {
+    throw new RangeError(`Bulk data too long: byte count ${count} exceeds ${MAX_BYTE_COUNT}`);
+  }
+  return [
+    ...header(MESSAGE_TYPE.BULK_DUMP, deviceNumber),
+    (count >> 7) & 0x7f,
+    count & 0x7f,
+    MODEL_ID,
+    ...address,
+    ...data,
+    bulkDumpChecksum(address, data),
+    END,
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Parser (for the MIDI monitor and for checking captured dumps)
+// ---------------------------------------------------------------------------
+
+const TYPE_NAMES = {
+  [MESSAGE_TYPE.BULK_DUMP]: 'bulkDump',
+  [MESSAGE_TYPE.PARAMETER_CHANGE]: 'parameterChange',
+  [MESSAGE_TYPE.DUMP_REQUEST]: 'dumpRequest',
+  [MESSAGE_TYPE.PARAMETER_REQUEST]: 'parameterRequest',
+};
+
+/**
+ * Identify a SysEx message. Returns `{ kind: 'unknown' }` for anything that is not a
+ * well-formed MODX message. For bulk dumps, `byteCountOk` and `checksumOk` report whether
+ * the message matches the conventions documented above.
+ */
+export function parseSysex(bytes) {
+  const b = Array.from(bytes);
+  const unknown = { kind: 'unknown' };
+  if (b.length < 10 || b[0] !== START || b[b.length - 1] !== END) return unknown;
+  if (b[1] !== YAMAHA_ID || b[3] !== GROUP_ID[0] || b[4] !== GROUP_ID[1]) return unknown;
+
+  const kind = TYPE_NAMES[b[2] >> 4];
+  if (!kind) return unknown;
+  const deviceNumber = b[2] & 0x0f;
+
+  if (kind === 'bulkDump') {
+    // F0 43 0n 7F 1C cM cL 07 aH aM aL dd... cs F7
+    if (b.length < 15 || b[7] !== MODEL_ID) return unknown;
+    const byteCount = (b[5] << 7) | b[6];
+    const address = b.slice(8, 11);
+    const data = b.slice(11, b.length - 2);
+    const checksum = b[b.length - 2];
+    return {
+      kind,
+      deviceNumber,
+      address,
+      data,
+      byteCount,
+      checksum,
+      byteCountOk: byteCount === bulkByteCount(data.length),
+      checksumOk: data.length > 0 && checksum === bulkDumpChecksum(address, data),
+    };
+  }
+
+  if (b[5] !== MODEL_ID) return unknown;
+  const address = b.slice(6, 9);
+  const data = b.slice(9, b.length - 1);
+  if (kind === 'parameterChange') {
+    return data.length > 0 ? { kind, deviceNumber, address, data } : unknown;
+  }
+  return data.length === 0 ? { kind, deviceNumber, address } : unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Hex helpers
+// ---------------------------------------------------------------------------
+
+export function toHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+}
+
+export function fromHex(text) {
+  const tokens = text.trim().split(/[\s,]+/).filter(Boolean);
+  return tokens.map((t) => {
+    if (!/^[0-9a-fA-F]{1,2}$/.test(t)) throw new SyntaxError(`Not a hex byte: "${t}"`);
+    return parseInt(t, 16);
+  });
+}

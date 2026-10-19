@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MODX Patch Builder</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232557d6'/%3E%3Cpath d='M6 8h20v16H6z' fill='%23fff'/%3E%3Cpath d='M11 8v10M16 8v10M21 8v10' stroke='%232557d6' stroke-width='2.5'/%3E%3C/svg%3E">
+</head>
+<body>
+  <!-- Classic (non-module) script on purpose: ES modules do not load from file:// in Chrome,
+       so this is the only code that can still run to explain why the page looks dead. -->
+  <div id="file-warning" class="banner banner-error" hidden>
+    <strong>This page was opened as a file, so Chrome blocks its scripts.</strong>
+    Start the tiny local server instead and open the address it prints:
+    <code>node serve.js</code> (or <code>npm start</code>) in this folder, then
+    <code>http://localhost:8080</code>.
+  </div>
+  <script>
+    if (location.protocol === 'file:') document.getElementById('file-warning').hidden = false;
+  </script>
+  <noscript><div class="banner banner-error">This app needs JavaScript and Chrome (Web MIDI).</div></noscript>
+
+  <header class="topbar">
+    <h1>MODX Patch Builder</h1>
+    <div class="conn">
+      <button id="connect" type="button" class="primary">Connect MIDI</button>
+      <label>Output <select id="out" disabled></select></label>
+      <label>Input <select id="in" disabled></select></label>
+      <label title="The n nibble in the SysEx header (0 = Device Number 1)">Device n
+        <input id="devnum" type="number" min="0" max="15" value="0" class="narrow">
+      </label>
+      <button id="panic" type="button" title="All Notes Off on all 16 channels">Panic</button>
+      <span id="status" class="badge">Not connected</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel library" aria-label="Patch library">
+      <h2>Patches</h2>
+      <div class="toolbar">
+        <button id="new-patch" type="button">New</button>
+        <button id="import-patches" type="button">Import…</button>
+        <button id="export-patches" type="button">Export</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden>
+      </div>
+      <ul id="patch-list" class="patch-list"></ul>
+      <p id="library-note" class="hint" hidden></p>
+    </aside>
+
+    <section class="panel editor" aria-label="Patch editor">
+      <div class="patch-head">
+        <label class="grow">Patch name <input id="patch-name" type="text" maxlength="60" autocomplete="off"></label>
+        <span id="dirty" class="dirty" hidden>● unsaved</span>
+      </div>
+      <label>Notes <textarea id="patch-notes" rows="2" maxlength="2000"></textarea></label>
+
+      <div id="parts" class="parts"></div>
+
+      <div class="toolbar">
+        <button id="add-part" type="button">+ Add part</button>
+        <span class="spacer"></span>
+        <button id="save-patch" type="button" class="primary">Save</button>
+        <button id="duplicate-patch" type="button">Duplicate</button>
+        <button id="delete-patch" type="button" class="danger">Delete</button>
+      </div>
+
+      <p class="todo" id="todo-split">
+        Split point, transpose and Keyboard Control are not available yet: their Part-level
+        addresses are still unverified (see <code>docs/midi-notes.md</code>).
+      </p>
+
+      <div class="send panel-inner">
+        <button id="send-patch" type="button" class="primary big">Send patch to MODX</button>
+        <label>Settle delay <input id="settle" type="number" min="0" max="5000" step="50" value="200" class="narrow"> ms</label>
+        <label class="inline" title="Off by default: moving a slider sends that one CC right away">
+          <input id="live" type="checkbox"> Live: send slider moves immediately
+        </label>
+        <span id="send-status" class="status" role="status"></span>
+        <p class="hint">
+          Sends each Part's sound and mix to the MODX's edit buffer. To keep it, press
+          <strong>[STORE]</strong> on the keyboard.
+        </p>
+      </div>
+    </section>
+
+    <aside class="panel monitor" aria-label="MIDI monitor">
+      <h2>MIDI monitor</h2>
+      <div class="toolbar">
+        <label class="inline"><input id="show-notes" type="checkbox"> notes &amp; clock</label>
+        <button id="clear-log" type="button">Clear</button>
+      </div>
+      <pre id="log" class="log" aria-live="off"></pre>
+
+      <details class="tools">
+        <summary>Request from MODX</summary>
+        <p class="hint">
+          Sends a Dump Request / Parameter Request for an address. Replies appear above; a Bulk
+          Dump is checked against the byte-count and checksum rules in
+          <code>docs/midi-notes.md</code>.
+        </p>
+        <label>Address (hex) <input id="req-addr" type="text" value="30 40 00" class="mono" spellcheck="false"></label>
+        <div class="toolbar">
+          <button id="req-dump" type="button">Dump Request</button>
+          <button id="req-param" type="button">Parameter Request</button>
+        </div>
+        <span id="req-status" class="status" role="status"></span>
+      </details>
+    </aside>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
