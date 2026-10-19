@@ -197,3 +197,39 @@ test('parseSysex reports which checksum rule(s) a bulk dump satisfies', () => {
   // Both rules agree when the byte count happens to be 7 (3 data bytes).
   assert.deepEqual(parseSysex(buildBulkDump(0, address, [1, 2, 3])).checksumMatches, ['documented', 'forum']);
 });
+
+import { BYTE_COUNT_RULES, BUILD_BYTE_COUNT_RULE } from '../js/sysex.js';
+
+test('byte count rules: data only, address + data, model + address + data', () => {
+  assert.deepEqual(Object.keys(BYTE_COUNT_RULES), ['dataOnly', 'addressAndData', 'modelAddressData']);
+  assert.equal(bulkByteCount(94, 'dataOnly'), 94);
+  assert.equal(bulkByteCount(94, 'addressAndData'), 97);
+  assert.equal(bulkByteCount(94, 'modelAddressData'), 98);
+  assert.equal(BUILD_BYTE_COUNT_RULE, 'modelAddressData');
+  assert.equal(bulkByteCount(94), 98);
+  assert.throws(() => bulkByteCount(1, 'nope'), RangeError);
+});
+
+test('parseSysex reports which byte count rule a bulk dump follows, and checks the block size', () => {
+  const addr = [0x30, 0x40, 0x00]; // Performance Common = 94 bytes
+  const data = new Array(94).fill(0x10);
+  const built = buildBulkDump(0, addr, data);
+  const p = parseSysex(built);
+  assert.deepEqual(p.byteCountMatches, ['modelAddressData']);
+  assert.equal(p.byteCountOk, true);
+  assert.deepEqual(p.block, { name: 'PERFORMANCE_COMMON', size: 94, sizeOk: true });
+
+  // A sender whose count field is just the data size (94 = 0x5E)
+  const dataOnly = [...built];
+  dataOnly[5] = 0;
+  dataOnly[6] = 94;
+  const q = parseSysex(dataOnly);
+  assert.deepEqual(q.byteCountMatches, ['dataOnly']);
+  assert.equal(q.byteCountOk, false);
+
+  // Wrong amount of data for the block
+  const short = parseSysex(buildBulkDump(0, addr, data.slice(0, 90)));
+  assert.equal(short.block.sizeOk, false);
+  // Unknown address → no block info
+  assert.equal(parseSysex(buildBulkDump(0, [0x7a, 0, 0], [1, 2, 3])).block, null);
+});

@@ -4,7 +4,7 @@
 // All builders return plain arrays of byte values (0x00–0xFF) including F0 and F7.
 // `deviceNumber` is the raw `n` nibble (0–15) of the MIDI Device Number.
 
-import { SYSEX, MESSAGE_TYPE } from './modx-map.js';
+import { SYSEX, MESSAGE_TYPE, findBulkBlock } from './modx-map.js';
 
 const { START, END, YAMAHA_ID, GROUP_ID, MODEL_ID } = SYSEX;
 
@@ -73,18 +73,30 @@ export function buildDumpRequest(deviceNumber, address) {
 // F0 43 0n 7F 1C [count MSB] [count LSB] 07 aH aM aL dd... [checksum] F7        (Data List p.188)
 //
 // Two things are still unconfirmed against real hardware, and both live in this block so a
-// captured MODX dump can settle them in one place (parseSysex() reports which rule a real
-// dump matches):
+// captured MODX dump can settle them in one place (parseSysex() reports which rules a real dump
+// satisfies):
 //
-//  * Byte count — the Data List defers to its "Bulk Dump Block" table (p.192, not yet
-//    transcribed). Assumed: Model ID + 3 address bytes + data bytes.
+//  * Byte count — p.188 defers to the Bulk Dump Block table (p.192), whose "Byte Count" column is
+//    each block's *data size* (e.g. 94 for Performance Common). Whether the count field in the
+//    message is that size, or that size plus the address / Model ID bytes, is not stated. Candidate
+//    rules are below; builds use BUILD_BYTE_COUNT_RULE.
 //  * Checksum — p.188 says the value that makes the lower 7 bits of "Byte Count, Start
 //    Address, Data and Check sum itself" add to 0 (rule `documented`). A MODX forum poster
 //    reports that is not what the instrument does: Byte Count excluded, Model ID included
 //    (rule `forum`). Builds use BUILD_CHECKSUM_RULE.
 
-export function bulkByteCount(dataLength) {
-  return 1 + 3 + dataLength;
+/** Candidate meanings of the Byte Count field, as a function of the data length. */
+export const BYTE_COUNT_RULES = Object.freeze({
+  dataOnly: (dataLength) => dataLength,
+  addressAndData: (dataLength) => 3 + dataLength,
+  modelAddressData: (dataLength) => 1 + 3 + dataLength,
+});
+
+export const BUILD_BYTE_COUNT_RULE = 'modelAddressData';
+
+export function bulkByteCount(dataLength, rule = BUILD_BYTE_COUNT_RULE) {
+  if (!Object.hasOwn(BYTE_COUNT_RULES, rule)) throw new RangeError(`Unknown byte count rule: ${rule}`);
+  return BYTE_COUNT_RULES[rule](dataLength);
 }
 
 /** Bytes that are summed for each candidate checksum rule. */
@@ -136,9 +148,10 @@ const TYPE_NAMES = {
 
 /**
  * Identify a SysEx message. Returns `{ kind: 'unknown' }` for anything that is not a
- * well-formed MODX message. For bulk dumps, `byteCountOk` and `checksumOk` report whether
- * the message matches the conventions documented above, and `checksumMatches` lists every
- * candidate checksum rule it satisfies.
+ * well-formed MODX message. For bulk dumps, `byteCountOk` / `checksumOk` report whether the
+ * message matches the conventions used for building, `byteCountMatches` / `checksumMatches` list
+ * every candidate rule it satisfies, and `block` (when the address is a known block) says whether
+ * the data length equals that block's size in the Bulk Dump Block table.
  */
 export function parseSysex(bytes) {
   const b = Array.from(bytes);
@@ -165,14 +178,18 @@ export function parseSysex(bytes) {
         : Object.keys(CHECKSUM_RULES).filter(
             (rule) => checksum === checksumOf(CHECKSUM_RULES[rule](byteCount, address, data)),
           );
+    const byteCountMatches = Object.keys(BYTE_COUNT_RULES).filter((rule) => byteCount === bulkByteCount(data.length, rule));
+    const block = findBulkBlock(address);
     return {
       kind,
       deviceNumber,
       address,
       data,
       byteCount,
+      block: block && { ...block, sizeOk: block.size === data.length },
       checksum,
-      byteCountOk: byteCount === bulkByteCount(data.length),
+      byteCountMatches,
+      byteCountOk: byteCountMatches.includes(BUILD_BYTE_COUNT_RULE),
       checksumMatches,
       checksumOk: checksumMatches.includes(BUILD_CHECKSUM_RULE),
     };

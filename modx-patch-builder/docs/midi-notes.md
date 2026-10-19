@@ -3,13 +3,12 @@
 Target: Yamaha **MODX** (original — not MODX+ or MODX M); developed against a MODX8.
 Source: the MODX Data List, page numbers as printed.
 
-**Transcribed so far:** pp. 187, 188, 190, 191, 193–198, plus the **Performance Part** table
-(p.207) and the **Zone Setting** table (p.210).
+**Transcribed so far:** pp. 187, 188, 190, 191, **192 (Bulk Dump Block)**, 193–198, plus the
+**Performance Part** table (p.207) and the **Zone Setting** table (p.210).
 **Supplied but not transcribed:** the rest of pp. 207–216 — Insertion A/B per Part (p.209), LFO and
 Arpeggio Part (p.210), Arpeggio / Motion Seq lanes (pp.208, 211–213), Scene Part, knob names and
 Controller sets (pp.213–216).
-**Still needed:** p. 192 (Bulk Dump Block table, with byte counts) and the Effect Parameter List
-(effect types and their parameters).
+**Still needed:** the Effect Parameter List (effect types and their parameters).
 
 Status key: **Verified** = read from the Data List. **Unverified** = needed by the code but not
 confirmed against the Data List or a real MODX; isolated in code and marked `TODO` / `UNVERIFIED`.
@@ -172,6 +171,59 @@ Parameter List"), Preset Number (`02`), Parameters 1–24 (2 bytes each from `03
 does not set insertion effects. (`30 43 xx` / `30 44 xx` are the A/D-input insertions, a different
 thing.)
 
+## Bulk Dump blocks and Bulk Headers — Verified (pp.192–193)
+
+p.192 explains that a bulk dump is made of blocks, each with a **Top Address** and a **Byte Count**
+("the data size contained in each block"). A Performance dump runs Bulk Header → blocks → Bulk
+Footer; the blocks may be received in any order, even if only some are sent, but a block that does
+not belong to that performance cannot be received. **To request one, designate its Bulk Header
+address** (a Dump Request to a plain block address like `30 40 00` is not what the table describes).
+
+| Bulk Header (Dump Request address) | Meaning |
+| --- | --- |
+| `0E 00 nn` … `0E 1F nn` | Performance Preset 1–32, program `nn` = 0–127 |
+| `0E 20 nn` … `0E 24 nn` | Performance User 1–5 |
+| `0E 25 00` | **Performance Edit Buffer** (whole) |
+| `0E 26 nn` / `0E 27 00` | GM Voice / GM Drum |
+| `0E 28 nn` … `0E 4F nn` | Performance Library 1–40 |
+| `0E 50 00` / `0E 51 00` | Curve / Live Set Edit Buffer |
+| `0E 52 nn` | Performance Edit Buffer **Part** `nn` (0–15) |
+| `0E 53 00` | Performance Edit Buffer **Common** |
+
+For a stored performance the middle byte is the same number as its Bank Select LSB. Footers are
+`0F` + the same two bytes. Block sizes (bytes of data; same as each table's TOTAL SIZE):
+
+| Block | Top address | Size |
+| --- | --- | --- |
+| Performance Common | `30 40 00` | 94 (`5E`) |
+| Reverb / Variation | `30 41 00` / `30 42 00` | 71 / 72 |
+| Insertion A / B for A/D | `30 43 00` / `30 44 00` | 68 / 68 |
+| Master EQ / Master Effect | `30 45 00` / `30 46 00` | 21 / 72 |
+| Arpeggio Common | `30 47 00` | 13 |
+| Motion Seq Common / AD Part Lane | `30 48 00` / `30 49 00` | 6 / 64 |
+| Super Knob Lane / Settings | `30 4A 00` / `30 4B 00` | 15 / 28 |
+| Scene Common | `30 4C 00` | 128 (`80`) |
+| Audition, Audio In 1 / 2 | `30 4D`, `30 4E`, `30 4F` | 4, 28, 23 |
+| Assignable Knob Name | `30 50 00` | 128 |
+| Controller 1–13 / 14–16 (common) | `30 51 00` / `30 52 00` | 117 / 27 |
+| Performance Part | `31 0p 00` | 121 (`79`) |
+| Motion Seq Part/Lane Settings | `31 1p 00` | 64 |
+| Insertion A / B (per Part) | `31 2p 00` / `31 3p 00` | 68 / 68 |
+| LFO | `31 4p 00` | 39 |
+| Zone Setting | `31 5p 00` | 17 |
+| Arpeggio Part | `31 6p 00` | 92 |
+| Motion Seq Lane 1–4 Sequence | `32`–`35 sp 00` | 50 |
+| Scene Part | `36 cp 00` | 26 |
+| Assignable Knob Name / Controller (per Part) | `37 0p`, `38 0p`, `38 1p` | 128, 117, 27 |
+| Normal Part Element 1 / 2 | `41 ep 00` / `42 ep 00` | 103 / 70 |
+| Drum Part Key | `5p kk 00` | 47 |
+| FM Part Common / Operator | `48 0p 00` / `49 op 00` | 86 / 47 |
+
+(System 60, Sequencer 22, Micro Tuning table 24, table name 20, Curve 37, Live Set names 20 and slot
+tables 26 are on p.192 too and not repeated here.) One internal inconsistency on p.192: the left
+table prints Motion Seq Part/Lane Settings at `34 1p 00` and the right table at `31 1p 00`; the
+parameter table (p.208) and p.191 say `31 1p 00`, which is what the code uses.
+
 ## Bank Select / Program Change — Verified (pp.187, 190–191)
 
 | MSB | Meaning |
@@ -211,24 +263,29 @@ Mute / Volume issue and check those on the MODX.
 
 ### Bulk Dump byte count and checksum
 
-The format is verified (p.188). What is not settled:
+The message format is verified (p.188) and the block sizes are now known (above). What is still
+not settled is how the two header fields relate to those sizes:
 
-- **Byte count.** p.188 says "see the following BULK DUMP table for Address and Byte Count";
-  that table (p.192) has not been supplied. The code assumes Model ID + 3 address bytes + data
-  bytes (the span between the count and the checksum).
+- **Byte count field.** The p.192 "Byte Count" column is each block's *data size* (94 for
+  Performance Common). The count *inside the message* could be that number, that plus the three
+  address bytes, or that plus address and Model ID. Candidates: `dataOnly`, `addressAndData`,
+  `modelAddressData` (`BYTE_COUNT_RULES` in `js/sysex.js`; builds use `modelAddressData`, the
+  Yamaha convention of counting everything from the Model ID up to the checksum — a guess).
 - **Checksum.** p.188 defines it as "the value that results in a value of 0 for the lower 7 bits
-  when the Byte Count, Start Address, Data and Check sum itself are added". A MODX forum poster
-  reports the instrument does not do that: the Byte Count is *excluded* and the Model ID
-  *included* ([thread](https://yamahamusicians.com/forum/threads/modx-modx-quality-issues-with-data-list-documents.20588/)).
-  The poster is a secondary source and gave no formula.
+  when the Byte Count, Start Address, Data and Check sum itself are added" (rule `documented`).
+  A MODX forum poster reports the instrument does not do that: the Byte Count is *excluded* and the
+  Model ID *included* (rule `forum`; [thread](https://yamahamusicians.com/forum/threads/modx-modx-quality-issues-with-data-list-documents.20588/)).
+  Builds use `forum`. The poster is a secondary source and gave no formula.
 
-Both rules are implemented as `CHECKSUM_RULES.documented` and `.forum` in `js/sysex.js`. Builds
-use `BUILD_CHECKSUM_RULE` (`forum`). **To settle it with real hardware:** open *Request from
-MODX* in the monitor, send a Dump Request, and read the reply line — it prints
-`checksum ok (forum)`, `ok (documented)`, `ok (documented + forum)` (the two coincide only when
-the byte count is 7), or `MISMATCH`, plus `byte count ok|MISMATCH`. Then set
-`BUILD_CHECKSUM_RULE` / `bulkByteCount()` to match. Which addresses answer a Dump Request is not
-documented here; the tool's default (`30 40 00`) is just the first block.
+**To settle both with real hardware:** open *MIDI monitor → Request from MODX*, leave the address on
+`0E 53 00` (Performance Edit Buffer Common) and press **Dump Request**. Each block that comes back
+is printed like
+
+`bulkDump @ 30 40 00, 94 data bytes, block PERFORMANCE_COMMON size ok (94), byte count 98 ok (modelAddressData), checksum ok (forum)`
+
+showing the block-size check, which byte-count rule(s) the count satisfies, and which checksum
+rule(s) the checksum satisfies (`MISMATCH` if none). Then set `BUILD_BYTE_COUNT_RULE` /
+`BUILD_CHECKSUM_RULE` to match. Note the reply is a *sequence* of messages (header, blocks, footer).
 
 ### Other open points
 

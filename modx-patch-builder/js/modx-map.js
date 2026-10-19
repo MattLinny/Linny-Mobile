@@ -3,19 +3,19 @@
 // Pure data and tiny helpers, no DOM / Web MIDI access, so Node tests can import it.
 //
 // Page references are to the MODX Data List ("MODX Data List" page numbers as printed).
-// Transcribed so far: pp. 187, 188, 190, 191, 193–198, plus from pp. 207–216 the Performance
-// Part table (p.207) and the Zone Setting table (p.210). The rest of pp. 207–216 (Insertion,
+// Transcribed so far: pp. 187, 188, 190, 191, 192 (Bulk Dump Block), 193–198, plus from pp.
+// 207–216 the Performance Part table (p.207) and the Zone Setting table (p.210). The rest of pp. 207–216 (Insertion,
 // LFO, Arpeggio Part, Motion Seq, Scene, knob names, controller sets) has been supplied but not
 // transcribed.
-// NOT yet supplied: p. 192 (Bulk Dump Block table: byte counts) and the Effect Parameter List.
+// NOT yet supplied: the Effect Parameter List.
 //
 // Anything not yet verified is marked TODO and deliberately has NO address, so the UI
 // cannot send a guessed value by accident. See docs/midi-notes.md.
 
 export const DATA_LIST = Object.freeze({
   model: 'MODX (original)',
-  transcribed: 'pp.187, 188, 190, 191, 193–198, 207 (Performance Part), 210 (Zone Setting)',
-  outstanding: 'p.192 (Bulk Dump Block), Effect Parameter List',
+  transcribed: 'pp.187, 188, 190, 191, 192, 193–198, 207 (Performance Part), 210 (Zone Setting)',
+  outstanding: 'Effect Parameter List',
 });
 
 const REF = Object.freeze({
@@ -29,6 +29,7 @@ const REF = Object.freeze({
   effects: 'Data List p.198',
   performancePart: 'Data List p.207',
   zoneSetting: 'Data List p.210',
+  bulkBlocks: 'Data List p.192',
 });
 
 // ---------------------------------------------------------------------------
@@ -177,6 +178,110 @@ export function scenePartBlock(scene, part) {
   assertPart(part);
   assertIndex(scene, 7, 'Scene');
   return [0x36, packNibbles(scene, part), 0x00];
+}
+
+// ---------------------------------------------------------------------------
+// Bulk Dump blocks (p.192) and Bulk Header addresses (pp.192–193)
+// ---------------------------------------------------------------------------
+
+/**
+ * Data size, in bytes, of each block in a bulk dump (the "Byte Count" column of the Bulk Dump
+ * Block table, which equals each block's TOTAL SIZE in the parameter tables). NOT necessarily the
+ * value of the Byte Count field inside the SysEx message — see docs/midi-notes.md.
+ * Keys are BLOCK / PART_BLOCKS names.
+ */
+export const BULK_BLOCK_SIZES = Object.freeze({
+  SYSTEM: 60,
+  SEQUENCER_SETUP: 22,
+  LIVE_SET_BANK_NAME: 20,
+  PERFORMANCE_COMMON: 94,
+  PERFORMANCE_REVERB: 71,
+  PERFORMANCE_VARIATION: 72,
+  PERFORMANCE_INSERTION_A_AD: 68,
+  PERFORMANCE_INSERTION_B_AD: 68,
+  PERFORMANCE_MASTER_EQ: 21,
+  PERFORMANCE_MASTER_EFFECT: 72,
+  PERFORMANCE_ARPEGGIO_COMMON: 13,
+  PERFORMANCE_MOTION_SEQ_COMMON: 6,
+  PERFORMANCE_MOTION_SEQ_AD_PART_LANE: 64,
+  PERFORMANCE_SUPER_KNOB_LANE: 15,
+  PERFORMANCE_SUPER_KNOB_SETTINGS: 28,
+  PERFORMANCE_SCENE_COMMON: 128,
+  PERFORMANCE_AUDITION: 4,
+  PERFORMANCE_AUDIO_IN_PART1: 28,
+  PERFORMANCE_AUDIO_IN_PART2: 23,
+  PERFORMANCE_ASSIGNABLE_KNOB_NAME: 128,
+  PERFORMANCE_COMMON_AD_CONTROLLER_1_13: 117,
+  PERFORMANCE_COMMON_AD_CONTROLLER_14_16: 27,
+  // Part-indexed (PART_BLOCKS names)
+  PERFORMANCE_PART: 121,
+  MOTION_SEQ_PART_LANE: 64,
+  INSERTION_A: 68,
+  INSERTION_B: 68,
+  LFO: 39,
+  ZONE_SETTING: 17,
+  ARPEGGIO_PART: 92,
+  ASSIGNABLE_KNOB_NAME: 128,
+  CONTROLLER_1_13: 117,
+  CONTROLLER_14_16: 27,
+  FM_COMMON: 86,
+  // Other indexed forms
+  MOTION_SEQ_LANE_SEQUENCE: 50,
+  SCENE_PART: 26,
+  AWM2_ELEMENT_GROUP_1: 103,
+  AWM2_ELEMENT_GROUP_2: 70,
+  DRUM_KEY: 47,
+  FM_OPERATOR: 47,
+});
+
+const sameAddress = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+/**
+ * Which known block does a (top) address belong to? Returns `{ name, size }` or null. Used to
+ * cross-check the data length of a received Bulk Dump.
+ */
+export function findBulkBlock(address) {
+  const [h, m, l] = address;
+  for (const [name, def] of Object.entries(PART_BLOCKS)) {
+    if (h === def[0] && m >> 4 === def[1] && l === 0) return { name, size: BULK_BLOCK_SIZES[name] };
+  }
+  for (const [name, fixed] of Object.entries(BLOCK)) {
+    if (Array.isArray(fixed) && name in BULK_BLOCK_SIZES && sameAddress(fixed, address)) {
+      return { name, size: BULK_BLOCK_SIZES[name] };
+    }
+  }
+  if (l !== 0) return null;
+  if (h === 0x41 || h === 0x42) return { name: `AWM2_ELEMENT_GROUP_${h - 0x40}`, size: BULK_BLOCK_SIZES[`AWM2_ELEMENT_GROUP_${h - 0x40}`] };
+  if (h === 0x49) return { name: 'FM_OPERATOR', size: BULK_BLOCK_SIZES.FM_OPERATOR };
+  if (h === 0x36) return { name: 'SCENE_PART', size: BULK_BLOCK_SIZES.SCENE_PART };
+  if (h >= 0x32 && h <= 0x35) return { name: 'MOTION_SEQ_LANE_SEQUENCE', size: BULK_BLOCK_SIZES.MOTION_SEQ_LANE_SEQUENCE };
+  if (h >> 4 === 0x5) return { name: 'DRUM_KEY', size: BULK_BLOCK_SIZES.DRUM_KEY };
+  return null;
+}
+
+/**
+ * Bulk Header addresses: a Dump Request is made by designating a Bulk Header address, and the
+ * MODX answers with the Header, every block of that performance, and the Footer (p.192).
+ * A stored performance's header is `0E [Bank Select LSB] [program 0–127]` (p.193).
+ */
+export const BULK_HEADER = Object.freeze({
+  PERFORMANCE_EDIT_BUFFER: Object.freeze([0x0e, 0x25, 0x00]),
+  PERFORMANCE_EDIT_BUFFER_COMMON: Object.freeze([0x0e, 0x53, 0x00]),
+  CURVE_EDIT_BUFFER: Object.freeze([0x0e, 0x50, 0x00]),
+  LIVE_SET_EDIT_BUFFER: Object.freeze([0x0e, 0x51, 0x00]),
+  ref: REF.bulkBlocks,
+});
+
+/** Bulk Header of the edit buffer for one Part: `0E 52 nn`. */
+export function performanceEditBufferPartHeader(part) {
+  assertPart(part);
+  return [0x0e, 0x52, part];
+}
+
+/** Bulk Header of a stored Performance: `0E [bank LSB] [program]`. */
+export function performanceBulkHeader(type, number, program) {
+  assertIndex(program, 127, 'Program');
+  return [0x0e, bankLsb(type, number), program];
 }
 
 // ---------------------------------------------------------------------------

@@ -102,10 +102,11 @@
       <div class="tools">
         <h3>Request from MODX</h3>
         <p class="hint">
-          Sends a Dump Request / Parameter Request for an address. Replies appear in the log; a Bulk
-          Dump is checked against the byte-count and checksum rules in <code>docs/midi-notes.md</code>.
+          Dump Request: ask for a Bulk Header address, e.g. <code>0E 53 00</code> (Performance Edit
+          Buffer Common) or <code>0E 25 00</code> (whole edit buffer). The MODX answers with the blocks;
+          the log checks each one's size, byte count and checksum against <code>docs/midi-notes.md</code>.
         </p>
-        <label>Address (hex) <input id="req-addr" type="text" value="30 40 00" class="mono" spellcheck="false"></label>
+        <label>Address (hex) <input id="req-addr" type="text" value="0E 53 00" class="mono" spellcheck="false"></label>
         <div class="toolbar">
           <button id="req-dump" type="button">Dump Request</button>
           <button id="req-param" type="button">Parameter Request</button>

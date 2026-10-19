@@ -142,7 +142,9 @@ dependency, which needs your go-ahead first.
    pitch bend range, velocity limits, arpeggiator, Scene Part).
 4. **Setlist order.** Sets and patches are alphabetical (natural order); allow manual ordering.
 5. **Read values back.** Parameter Request to load the current Performance into the editor.
-6. **Verify Bulk Dump rules** against a captured dump (see the notes doc).
+6. **Verify Bulk Dump rules** (byte count and checksum) with one Dump Request on the real MODX
+   — see the notes doc. After that, whole-performance dumps could be read back into the editor,
+   and performance names read from `0E [bank] [program]` to fill the sound picker automatically.
 7. **Desktop wrapper** (Electron) once you want file-based storage and one-click launch.
 
 ## License

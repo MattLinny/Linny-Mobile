@@ -206,3 +206,46 @@ test('bankFromLsb inverts bankLsb and rejects reserved LSBs', () => {
   }
   for (const lsb of [37, 38, 39, 80, 127, -1, 1.5]) assert.equal(bankFromLsb(lsb), null, `LSB ${lsb}`);
 });
+
+import {
+  BULK_BLOCK_SIZES,
+  BULK_HEADER,
+  findBulkBlock,
+  performanceEditBufferPartHeader,
+  performanceBulkHeader,
+} from '../js/modx-map.js';
+
+test('Bulk Dump Block sizes match the decimal and hex columns of p.192', () => {
+  const rows = { PERFORMANCE_COMMON: 0x5e, PERFORMANCE_REVERB: 0x47, PERFORMANCE_VARIATION: 0x48, PERFORMANCE_MASTER_EQ: 0x15,
+    PERFORMANCE_SCENE_COMMON: 0x80, PERFORMANCE_PART: 0x79, INSERTION_A: 0x44, LFO: 0x27, ZONE_SETTING: 0x11,
+    ARPEGGIO_PART: 0x5c, CONTROLLER_1_13: 0x75, CONTROLLER_14_16: 0x1b, SYSTEM: 0x3c, AWM2_ELEMENT_GROUP_1: 0x67,
+    AWM2_ELEMENT_GROUP_2: 0x46, DRUM_KEY: 0x2f, FM_COMMON: 0x56, SCENE_PART: 0x1a, MOTION_SEQ_LANE_SEQUENCE: 0x32 };
+  for (const [name, hex] of Object.entries(rows)) assert.equal(BULK_BLOCK_SIZES[name], hex, name);
+});
+
+test('findBulkBlock identifies fixed and Part-indexed blocks', () => {
+  assert.deepEqual(findBulkBlock([0x30, 0x40, 0x00]), { name: 'PERFORMANCE_COMMON', size: 94 });
+  assert.deepEqual(findBulkBlock([0x30, 0x41, 0x00]), { name: 'PERFORMANCE_REVERB', size: 71 });
+  assert.deepEqual(findBulkBlock([0x31, 0x05, 0x00]), { name: 'PERFORMANCE_PART', size: 121 });
+  assert.deepEqual(findBulkBlock([0x31, 0x5f, 0x00]), { name: 'ZONE_SETTING', size: 17 });
+  assert.deepEqual(findBulkBlock([0x41, 0x23, 0x00]), { name: 'AWM2_ELEMENT_GROUP_1', size: 103 });
+  assert.deepEqual(findBulkBlock([0x42, 0x23, 0x00]), { name: 'AWM2_ELEMENT_GROUP_2', size: 70 });
+  assert.deepEqual(findBulkBlock([0x52, 0x10, 0x00]), { name: 'DRUM_KEY', size: 47 });
+  assert.deepEqual(findBulkBlock([0x33, 0x25, 0x00]), { name: 'MOTION_SEQ_LANE_SEQUENCE', size: 50 });
+  assert.equal(findBulkBlock([0x31, 0x05, 0x01]), null, 'only block tops, not interior offsets');
+  assert.equal(findBulkBlock([0x7a, 0x00, 0x00]), null);
+});
+
+test('Bulk Header addresses (pp.192–193)', () => {
+  assert.deepEqual(BULK_HEADER.PERFORMANCE_EDIT_BUFFER, [0x0e, 0x25, 0x00]);
+  assert.deepEqual(BULK_HEADER.PERFORMANCE_EDIT_BUFFER_COMMON, [0x0e, 0x53, 0x00]);
+  assert.deepEqual(BULK_HEADER.CURVE_EDIT_BUFFER, [0x0e, 0x50, 0x00]);
+  assert.deepEqual(BULK_HEADER.LIVE_SET_EDIT_BUFFER, [0x0e, 0x51, 0x00]);
+  assert.deepEqual(performanceEditBufferPartHeader(3), [0x0e, 0x52, 0x03]);
+  assert.deepEqual(performanceBulkHeader('preset', 1, 0), [0x0e, 0x00, 0x00]);
+  assert.deepEqual(performanceBulkHeader('preset', 32, 127), [0x0e, 0x1f, 0x7f]);
+  assert.deepEqual(performanceBulkHeader('user', 1, 5), [0x0e, 0x20, 0x05]);
+  assert.deepEqual(performanceBulkHeader('library', 40, 0), [0x0e, 0x4f, 0x00]);
+  assert.throws(() => performanceBulkHeader('preset', 1, 128), RangeError);
+  assert.throws(() => performanceEditBufferPartHeader(16), RangeError);
+});
