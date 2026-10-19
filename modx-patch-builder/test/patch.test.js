@@ -46,8 +46,8 @@ test('send plan loads every Part first, waits, then sends controls', () => {
     [0xb0, 0, 63], [0xb0, 32, 0], [0xc0, 0],
     [0xb1, 0, 63], [0xb1, 32, 41], [0xc1, 0],
     [0xb0, 7, 100], // Part 1 volume
+    [0xb1, 91, 20], // Part 2 reverb send (strip controls are sent before tone controls)
     [0xb1, 74, 70], // Part 2 cutoff
-    [0xb1, 91, 20], // Part 2 reverb send
   ]);
 });
 
@@ -63,7 +63,7 @@ test('every control maps to the documented CC number', () => {
   const p = createPart(0);
   for (const k of Object.keys(p.controls)) p.controls[k] = 1;
   const ccNumbers = midiBytes(buildSendPlan([p])).slice(3).map((b) => b[1]);
-  assert.deepEqual(ccNumbers, [7, 10, 11, 74, 71, 73, 75, 72, 91, 94]);
+  assert.deepEqual(ccNumbers, [7, 10, 91, 94, 11, 74, 71, 73, 75, 72]);
 });
 
 test('normalizePart rejects out-of-range values', () => {
@@ -100,4 +100,70 @@ test('normalizePatch drops unknown fields and sorts parts', () => {
   assert.equal('extra' in out, false);
   assert.equal('junk' in out.parts[0], false);
   assert.deepEqual(out.parts.map((x) => x.part), [0, 1]);
+});
+
+// --- effects and sets -------------------------------------------------------------
+
+import { buildFxSteps, createFx, normalizeFx, normalizeSound, FX_UNITS } from '../js/patch.js';
+
+test('createPatch has a set and an all-null fx block', () => {
+  const p = createPatch('x');
+  assert.equal(p.set, '');
+  assert.equal(p.fx.reverb.on, null);
+  assert.equal(p.fx.variation.toReverb, null);
+  assert.deepEqual(Object.keys(p.fx), ['reverb', 'variation']);
+});
+
+test('fx steps are Parameter Changes to the verified Reverb / Variation addresses (p.198)', () => {
+  const fx = createFx();
+  fx.reverb.on = true;
+  fx.reverb.return = 80;
+  fx.reverb.pan = 64;
+  fx.variation.on = false;
+  fx.variation.return = 10;
+  fx.variation.toReverb = 25;
+  const bytes = buildFxSteps(fx, 2).map((s) => s.bytes);
+  const pc = (addr, value) => [0xf0, 0x43, 0x12, 0x7f, 0x1c, 0x07, ...addr, value, 0xf7];
+  assert.deepEqual(bytes, [
+    pc([0x30, 0x41, 0x46], 1), // Reverb switch on
+    pc([0x30, 0x41, 0x44], 80), // Reverb return
+    pc([0x30, 0x41, 0x45], 64), // Reverb pan
+    pc([0x30, 0x42, 0x47], 0), // Variation switch off
+    pc([0x30, 0x42, 0x44], 10), // Variation return
+    pc([0x30, 0x42, 0x46], 25), // Variation → reverb
+  ]);
+});
+
+test('fx is only sent when requested, and after the settle wait', () => {
+  const p = createPart(0);
+  const fx = createFx();
+  fx.reverb.return = 50;
+  assert.equal(buildSendPlan([p]).length, 3, 'no fx option → no fx steps');
+  const plan = buildSendPlan([p], { fx, settleMs: 77 });
+  assert.deepEqual(plan.map((s) => s.type), ['midi', 'midi', 'midi', 'wait', 'midi']);
+  assert.equal(plan[3].ms, 77);
+  assert.equal(plan[4].bytes[0], 0xf0);
+  assert.equal(buildSendPlan([p], { fx: createFx() }).length, 3, 'all-null fx adds nothing');
+});
+
+test('normalizeFx validates ranges and defaults old patches', () => {
+  assert.deepEqual(normalizeFx(undefined), createFx());
+  assert.throws(() => normalizeFx({ reverb: { pan: 0 } }), PatchError, 'pan min is 1');
+  assert.throws(() => normalizeFx({ reverb: { return: 128 } }), PatchError);
+  assert.throws(() => normalizeFx({ reverb: { on: 1 } }), PatchError);
+  assert.equal(normalizeFx({ variation: { on: false } }).variation.on, false);
+  assert.equal(FX_UNITS.length, 2);
+});
+
+test('normalizePatch keeps the set name trimmed', () => {
+  const p = createPatch('x');
+  assert.equal(normalizePatch({ ...p, set: '  Sunday  ' }).set, 'Sunday');
+  assert.equal(normalizePatch({ ...p, set: 5 }).set, '');
+});
+
+test('normalizeSound', () => {
+  const ok = normalizeSound({ name: ' Grand ', category: 'Piano', bank: { type: 'library', number: 2 }, program: 9 });
+  assert.deepEqual(ok, { name: 'Grand', category: 'Piano', bank: { type: 'library', number: 2 }, program: 9 });
+  assert.throws(() => normalizeSound(null), PatchError);
+  assert.throws(() => normalizeSound({ name: 'x', bank: { type: 'user', number: 9 }, program: 0 }), PatchError);
 });

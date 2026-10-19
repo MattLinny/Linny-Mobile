@@ -7,23 +7,49 @@ as named patches, send them to the MODX over USB, then press **[STORE]** on the 
 No build step, no runtime dependencies. It talks to the synth with Web MIDI (SysEx
 permission), so it needs **Chrome**.
 
+## How it works
+
+The layout follows MainStage / worship-keys templates such as Sunday Sounds' Sunday Keys, mapped
+onto what a MODX can actually do:
+
+| MainStage idea | Here |
+| --- | --- |
+| Concert → **Set** → **Patch** | A library of patches, grouped by a *Set* name (e.g. "Sunday 9am") |
+| **Channel strip** per layer | One strip per **Part** (up to 16), each on its own MIDI channel |
+| Instrument browser | **Sound picker**: your named sounds, a by-number grid, and *Learn from MODX* |
+| Screen controls | A fader per layer plus pan / reverb / variation sliders; tone controls in the inspector |
+| FX slots | **Reverb** and **Variation**: on/off, return, pan (variation also → reverb) |
+| **Perform** mode | Big patch list, tap to load: selecting a patch sends it to the MODX |
+
+Everything starts on **auto**: a control that you have not touched is not sent, so the MODX keeps
+the sound as loaded. Touch a control to set it; double-click a fader, press Delete, or use ↺ to put
+it back to auto.
+
 ## Status
 
 Working now:
 
-- Per-Part sound selection: Preset / User / Library bank + program, sent as Bank Select
-  (MSB 63) + Program Change on the Part's channel, so each sound loads into only that Part.
-- Per-Part mix: volume, pan, expression, cutoff, resonance, attack, decay, release, reverb
-  and variation send (as Control Changes). A control only sends if you switch it on.
-- Named patches saved in the browser, plus JSON export / import.
-- "Hold to play" audition per Part, optional live slider sending, MIDI monitor, and a
-  Dump/Parameter Request tool.
+- Layer sounds: Preset / User / Library bank + program, sent as Bank Select (MSB 63) + Program
+  Change on the Part's channel, so each sound loads into only that Part.
+- A sound-name library ("My Sounds") with categories and search. The MODX's own sound names are not
+  available over MIDI, so you name sounds as you find them; *Learn from MODX* follows the sound you
+  pick on the keyboard (needs a MIDI input and Bank Select / Program Change transmit enabled — not
+  yet tried on hardware).
+- Per-layer mix and tone, patch-wide Reverb / Variation levels, live editing while you play.
+- Sets, search, Perform mode (Up / Down step through patches), JSON backup of patches and names.
+- MIDI monitor and a Dump / Parameter Request tool.
 
-**Not working yet — split point, transpose and Keyboard Control.** They need the Part-level
-parameter offsets (`31 0p xx`) from the Data List's Performance Part table (pp.199+), which
-has not been transcribed yet. The code refuses to guess them; see
-[docs/midi-notes.md](docs/midi-notes.md). Until then the keyboard only
-plays the Parts whose Keyboard Control is already on in the Performance you start from.
+**Not working yet:**
+
+- **Split point, transpose, Keyboard Control, per-Part insertion effects.** They need the Part-level
+  parameter offsets (`31 0p xx`) from the Data List's Performance Part table (pp.199+), which has not
+  been transcribed. The code refuses to guess them; see [docs/midi-notes.md](docs/midi-notes.md).
+- **Choosing the Reverb / Variation effect *type*.** Types are numbers in the separate Effect
+  Parameter List, which has not been supplied. Choose the type on the MODX for now.
+
+Until Keyboard Control is settable, the keyboard only plays the Parts whose Keyboard Control is
+already on in the Performance you start from; "Hold to play" works regardless (unless that Part's
+Receive Switch is off).
 
 ## MODX setup
 
@@ -54,14 +80,19 @@ If you open `index.html` as a file anyway, the page shows a banner explaining th
 
 ## Use it
 
-1. **Connect MIDI** and allow SysEx. The MODX port is selected automatically if its name
-   contains "MODX".
-2. Edit the patch: choose each Part's bank and program, switch on the controls you want,
-   and use **Hold to play** to check a Part.
-3. **Send patch to MODX** loads every sound, waits the *settle delay*, then applies the
-   controls. **Send part** does the same for one Part.
+1. **Connect MIDI** and allow SysEx. The MODX port is chosen automatically if its name contains
+   "MODX" (other ports and the Device number are under **Settings**).
+2. **Edit**: click a strip's sound to open the picker. Pick a bank and program (or a named sound);
+   you hear it straight away. Give it a name to find it later. Use the fader and sliders to mix, the
+   inspector on the right for tone, and the Reverb / Variation cards for effects.
+3. **Send to MODX** loads every layer's sound, waits the *settle delay*, then applies the levels and
+   effects. **Send layer** (inspector) does one layer. With **Live** on (Settings) every change is
+   also sent as you make it.
 4. Happy with it? Press **[STORE]** on the MODX. Nothing here writes to MODX memory.
-5. **Save** keeps the patch in this browser. Use **Export** to back patches up.
+5. **Save** keeps the patch in this browser. Settings → **Export backup** saves patches and sound
+   names to a file; do this before clearing browser data.
+6. **Perform**: switch the top toggle. Edit tools disappear, patches become big buttons, and tapping
+   one sends it.
 
 ## Layout
 
@@ -86,21 +117,30 @@ test/             node --test unit tests
 npm test      # or: node --test
 ```
 
-Covers the SysEx builders (including the Bulk Dump checksum), the address map, the send
-plan, the library and the MIDI wrapper (against a fake MIDIAccess). The UI itself is not
-covered by automated tests.
+Covers the SysEx builders (including both Bulk Dump checksum rules), the address map, the send
+plan, the libraries and the MIDI wrapper (against a fake MIDIAccess). The UI itself is not covered
+by the committed tests; it was exercised in Chromium against a mocked MIDI device during development.
+
+## Desktop app?
+
+Not yet. Today it is a plain web page plus a 40-line Node server, with no dependencies. A desktop
+wrapper would add: double-click launch, no terminal, and patches stored as real files instead of
+browser storage (the main risk for live use is cleared browser data). **Electron** is the option
+that fits, because it bundles Chromium and so runs this code unchanged with Web MIDI. **Tauri**
+would not work out of the box: its macOS webview (WebKit) has no Web MIDI. Electron means adding a
+dependency, which needs your go-ahead first.
 
 ## Next steps
 
 1. **Part table offsets.** Add the Performance Part and Zone Setting table values (Data List
-   pp.199+) to `PART_PARAMS` in `js/modx-map.js`.
-2. **Split point.** Note Limit Low/High per Part, with a keyboard-style split picker.
-3. **Transpose.** Per-Part Note Shift (and octave buttons).
-4. **Keyboard Control.** Per-Part switch so layers and splits respond to the keyboard.
+   pp.199+) to `PART_PARAMS` in `js/modx-map.js`, then add key range / split, transpose and
+   Keyboard Control to the strips.
+2. **Effect types.** Add the Effect Parameter List so Reverb / Variation types can be chosen.
+3. **Per-Part insertion effects** (`31 2p`, `31 3p`), from the same pages.
+4. **Setlist order.** Sets and patches are alphabetical (natural order); allow manual ordering.
 5. **Read values back.** Parameter Request to load the current Performance into the editor.
-6. **Verify Bulk Dump rules** against a captured dump (see the notes doc), then consider
-   whole-Performance dumps.
-7. Sound names for the Preset/Library banks, once there is a verified source for them.
+6. **Verify Bulk Dump rules** against a captured dump (see the notes doc).
+7. **Desktop wrapper** (Electron) once you want file-based storage and one-click launch.
 
 ## License
 

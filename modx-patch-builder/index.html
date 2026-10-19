@@ -22,82 +22,88 @@
   <noscript><div class="banner banner-error">This app needs JavaScript and Chrome (Web MIDI).</div></noscript>
 
   <header class="topbar">
-    <h1>MODX Patch Builder</h1>
+    <h1 class="brand">MODX Patch Builder</h1>
+
+    <div class="seg" role="group" aria-label="Mode">
+      <button id="mode-edit" type="button" aria-pressed="true">Edit</button>
+      <button id="mode-perform" type="button" aria-pressed="false">Perform</button>
+    </div>
+
     <div class="conn">
+      <span id="status" class="badge" role="status">Not connected</span>
       <button id="connect" type="button" class="primary">Connect MIDI</button>
-      <label>Output <select id="out" disabled></select></label>
-      <label>Input <select id="in" disabled></select></label>
-      <label title="The n nibble in the SysEx header (0 = Device Number 1)">Device n
-        <input id="devnum" type="number" min="0" max="15" value="0" class="narrow">
-      </label>
-      <button id="panic" type="button" title="All Notes Off on all 16 channels">Panic</button>
-      <span id="status" class="badge">Not connected</span>
+      <details id="settings" class="menu">
+        <summary>Settings</summary>
+        <div class="menu-body">
+          <label>Output <select id="out" disabled></select></label>
+          <label>Input <select id="in" disabled></select></label>
+          <label title="The n nibble in the SysEx header (0 = Device Number 1)">Device n
+            <input id="devnum" type="number" min="0" max="15" value="0" class="narrow">
+          </label>
+          <label title="Wait after loading sounds before applying levels and effects">Settle delay
+            <input id="settle" type="number" min="0" max="5000" step="50" value="200" class="narrow"> ms
+          </label>
+          <label class="check"><input id="live" type="checkbox" checked> Live: send changes immediately</label>
+          <label class="check"><input id="auto-send" type="checkbox"> Send a patch when it is selected</label>
+          <hr>
+          <button id="panic" type="button" title="All Notes Off on all 16 channels">Panic: all notes off</button>
+          <button id="export-patches" type="button">Export backup</button>
+          <button id="import-patches" type="button">Import backup…</button>
+          <input id="import-file" type="file" accept="application/json,.json" hidden>
+        </div>
+      </details>
     </div>
   </header>
 
-  <main class="layout">
-    <aside class="panel library" aria-label="Patch library">
-      <h2>Patches</h2>
-      <div class="toolbar">
-        <button id="new-patch" type="button">New</button>
-        <button id="import-patches" type="button">Import…</button>
-        <button id="export-patches" type="button">Export</button>
-        <input id="import-file" type="file" accept="application/json,.json" hidden>
-      </div>
-      <ul id="patch-list" class="patch-list"></ul>
+  <main class="app">
+    <nav class="sidebar" aria-label="Patches">
+      <input id="search" type="search" placeholder="Search patches" aria-label="Search patches">
+      <div id="patch-list" class="patch-list"></div>
+      <button id="new-patch" type="button" class="edit-only">+ New patch</button>
       <p id="library-note" class="hint" hidden></p>
-    </aside>
+    </nav>
 
-    <section class="panel editor" aria-label="Patch editor">
-      <div class="patch-head">
-        <label class="grow">Patch name <input id="patch-name" type="text" maxlength="60" autocomplete="off"></label>
+    <section class="stage" aria-label="Patch">
+      <div class="patch-bar">
+        <input id="patch-name" class="patch-title" type="text" maxlength="60" autocomplete="off" aria-label="Patch name">
+        <input id="patch-set" class="patch-set edit-only" type="text" maxlength="40" list="set-names" autocomplete="off" placeholder="Set, e.g. Sunday 9am" aria-label="Set">
+        <datalist id="set-names"></datalist>
         <span id="dirty" class="dirty" hidden>● unsaved</span>
       </div>
-      <label>Notes <textarea id="patch-notes" rows="2" maxlength="2000"></textarea></label>
-
-      <div id="parts" class="parts"></div>
-
-      <div class="toolbar">
-        <button id="add-part" type="button">+ Add part</button>
-        <span class="spacer"></span>
-        <button id="save-patch" type="button" class="primary">Save</button>
-        <button id="duplicate-patch" type="button">Duplicate</button>
-        <button id="delete-patch" type="button" class="danger">Delete</button>
+      <div class="patch-actions">
+        <button id="send-patch" type="button" class="primary big">Send to MODX</button>
+        <p id="send-status" class="status" role="status"></p>
+        <button id="save-patch" type="button" class="edit-only">Save</button>
+        <button id="duplicate-patch" type="button" class="edit-only">Duplicate</button>
+        <button id="delete-patch" type="button" class="edit-only danger">Delete</button>
       </div>
 
-      <p class="todo" id="todo-split">
-        Split point, transpose and Keyboard Control are not available yet: their Part-level
-        addresses are still unverified (see <code>docs/midi-notes.md</code>).
-      </p>
+      <div id="strips" class="strips"></div>
+      <div id="fx" class="fx"></div>
 
-      <div class="send panel-inner">
-        <button id="send-patch" type="button" class="primary big">Send patch to MODX</button>
-        <label>Settle delay <input id="settle" type="number" min="0" max="5000" step="50" value="200" class="narrow"> ms</label>
-        <label class="inline" title="Off by default: moving a slider sends that one CC right away">
-          <input id="live" type="checkbox"> Live: send slider moves immediately
-        </label>
-        <span id="send-status" class="status" role="status"></span>
-        <p class="hint">
-          Sends each Part's sound and mix to the MODX's edit buffer. To keep it, press
-          <strong>[STORE]</strong> on the keyboard.
-        </p>
-      </div>
+      <label class="notes edit-only">Notes
+        <textarea id="patch-notes" rows="2" maxlength="2000"></textarea>
+      </label>
     </section>
 
-    <aside class="panel monitor" aria-label="MIDI monitor">
-      <h2>MIDI monitor</h2>
-      <div class="toolbar">
-        <label class="inline"><input id="show-notes" type="checkbox"> notes &amp; clock</label>
-        <button id="clear-log" type="button">Clear</button>
-      </div>
-      <pre id="log" class="log" aria-live="off"></pre>
+    <aside id="inspector" class="inspector edit-only" aria-label="Layer inspector"></aside>
+  </main>
 
-      <details class="tools">
-        <summary>Request from MODX</summary>
+  <details class="drawer edit-only">
+    <summary>MIDI monitor</summary>
+    <div class="drawer-body">
+      <div>
+        <div class="toolbar">
+          <label class="inline"><input id="show-notes" type="checkbox"> notes &amp; clock</label>
+          <button id="clear-log" type="button">Clear</button>
+        </div>
+        <pre id="log" class="log" aria-live="off"></pre>
+      </div>
+      <div class="tools">
+        <h3>Request from MODX</h3>
         <p class="hint">
-          Sends a Dump Request / Parameter Request for an address. Replies appear above; a Bulk
-          Dump is checked against the byte-count and checksum rules in
-          <code>docs/midi-notes.md</code>.
+          Sends a Dump Request / Parameter Request for an address. Replies appear in the log; a Bulk
+          Dump is checked against the byte-count and checksum rules in <code>docs/midi-notes.md</code>.
         </p>
         <label>Address (hex) <input id="req-addr" type="text" value="30 40 00" class="mono" spellcheck="false"></label>
         <div class="toolbar">
@@ -105,9 +111,9 @@
           <button id="req-param" type="button">Parameter Request</button>
         </div>
         <span id="req-status" class="status" role="status"></span>
-      </details>
-    </aside>
-  </main>
+      </div>
+    </div>
+  </details>
 
   <script type="module" src="js/main.js"></script>
 </body>

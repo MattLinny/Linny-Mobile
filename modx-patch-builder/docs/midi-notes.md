@@ -95,9 +95,24 @@ Part table. System parameters are stored settings; the app does not write them.
 | `1F` | Performance Pan | `01`–`7F` (L63…C…R63) | `40` |
 | `38` | Performance Volume | `00`–`7F` | `7F` |
 
-Other rows on p.197 (tempo, EG/FEG offsets, controller assignments, …) and the Reverb /
-Variation / Insertion-A tables on p.198 are not transcribed yet. Reverb Return/Pan/Switch are
-at offsets `44`/`45`/`46` of `30 41 xx` per p.198 if they are wanted later.
+Other rows on p.197 (tempo, EG/FEG offsets, controller assignments, …) and the Insertion-A table
+on p.198 are not transcribed yet.
+
+## Reverb and Variation levels — Verified (p.198)
+
+| Block | Offset | Parameter | Range (hex) |
+| --- | --- | --- | --- |
+| Reverb `30 41 xx` | `44` | Reverb Return | `00`–`7F` |
+| | `45` | Reverb Pan | `01`–`7F` (L63…C…R63) |
+| | `46` | Reverb Switch | `00`–`01` (Off, On) |
+| Variation `30 42 xx` | `44` | Variation Return | `00`–`7F` |
+| | `45` | Variation Pan | `01`–`7F` |
+| | `46` | Send Variation To Reverb | `00`–`7F` |
+| | `47` | Variation Switch | `00`–`01` |
+
+The effect **Type** (2 bytes at offset `00`, "refer to Effect Parameter List") and its parameters
+(`03` onward) are not transcribed: the Effect Parameter List has not been supplied. The app sends
+the rows above as Parameter Changes (`F0 43 1n 7F 1C 07 30 41 44 vv F7`, and so on).
 
 ## Bank Select / Program Change — Verified (pp.187, 190–191)
 

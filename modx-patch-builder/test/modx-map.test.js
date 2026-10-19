@@ -147,3 +147,26 @@ test('Bank Select MSBs (pp.187, 190–191)', () => {
   assert.equal(BANK_SELECT.MULTI_PART_MSB, 0x40);
   assert.equal(BANK_SELECT.LIVE_SET_MSB, 0x3e);
 });
+
+import { REVERB_PARAMS, VARIATION_PARAMS, reverbParamAddress, variationParamAddress, bankFromLsb } from '../js/modx-map.js';
+
+test('Reverb and Variation level / pan / switch addresses (p.198)', () => {
+  assert.deepEqual(reverbParamAddress('RETURN'), [0x30, 0x41, 0x44]);
+  assert.deepEqual(reverbParamAddress('PAN'), [0x30, 0x41, 0x45]);
+  assert.deepEqual(reverbParamAddress('SWITCH'), [0x30, 0x41, 0x46]);
+  assert.deepEqual(variationParamAddress('RETURN'), [0x30, 0x42, 0x44]);
+  assert.deepEqual(variationParamAddress('PAN'), [0x30, 0x42, 0x45]);
+  assert.deepEqual(variationParamAddress('SEND_TO_REVERB'), [0x30, 0x42, 0x46]);
+  assert.deepEqual(variationParamAddress('SWITCH'), [0x30, 0x42, 0x47]);
+  assert.equal(REVERB_PARAMS.PAN.min, 1);
+  assert.equal(VARIATION_PARAMS.SWITCH.max, 1);
+  assert.throws(() => reverbParamAddress('TYPE'), RangeError);
+  assert.throws(() => variationParamAddress('NOPE'), RangeError);
+});
+
+test('bankFromLsb inverts bankLsb and rejects reserved LSBs', () => {
+  for (const [type, number] of [['preset', 1], ['preset', 32], ['user', 1], ['user', 5], ['library', 1], ['library', 40]]) {
+    assert.deepEqual(bankFromLsb(bankLsb(type, number)), { type, number });
+  }
+  for (const lsb of [37, 38, 39, 80, 127, -1, 1.5]) assert.equal(bankFromLsb(lsb), null, `LSB ${lsb}`);
+});

@@ -24,6 +24,7 @@ const REF = Object.freeze({
   bulkControl: 'Data List p.193',
   system: 'Data List p.194',
   performanceCommon: 'Data List p.197',
+  effects: 'Data List p.198',
 });
 
 // ---------------------------------------------------------------------------
@@ -239,6 +240,25 @@ export const PERFORMANCE_COMMON_PARAMS = Object.freeze({
   VOLUME: Object.freeze({ offset: 0x38, min: 0x00, max: 0x7f, default: 0x7f }),
 });
 
+/**
+ * REVERB block, 30 41 xx (p.198). Only the level / pan / switch rows are transcribed; the
+ * effect Type (2 bytes at offset 00) and its parameters need the separate Effect Parameter
+ * List, which has not been supplied.
+ */
+export const REVERB_PARAMS = Object.freeze({
+  RETURN: Object.freeze({ offset: 0x44, min: 0x00, max: 0x7f }),
+  PAN: Object.freeze({ offset: 0x45, min: 0x01, max: 0x7f, note: 'L63 … C … R63' }),
+  SWITCH: Object.freeze({ offset: 0x46, min: 0x00, max: 0x01, note: '0 = Off, 1 = On' }),
+});
+
+/** VARIATION block, 30 42 xx (p.198). Same caveat as REVERB_PARAMS. */
+export const VARIATION_PARAMS = Object.freeze({
+  RETURN: Object.freeze({ offset: 0x44, min: 0x00, max: 0x7f }),
+  PAN: Object.freeze({ offset: 0x45, min: 0x01, max: 0x7f, note: 'L63 … C … R63' }),
+  SEND_TO_REVERB: Object.freeze({ offset: 0x46, min: 0x00, max: 0x7f }),
+  SWITCH: Object.freeze({ offset: 0x47, min: 0x00, max: 0x01, note: '0 = Off, 1 = On' }),
+});
+
 function paramAddress(block, offset) {
   return [block[0], block[1], offset];
 }
@@ -247,6 +267,18 @@ export function systemParamAddress(key) {
   const p = SYSTEM_PARAMS[key];
   if (!p) throw new RangeError(`Unknown System parameter: ${key}`);
   return paramAddress(BLOCK.SYSTEM, p.offset);
+}
+
+export function reverbParamAddress(key) {
+  const p = REVERB_PARAMS[key];
+  if (!p) throw new RangeError(`Unknown Reverb parameter: ${key}`);
+  return paramAddress(BLOCK.PERFORMANCE_REVERB, p.offset);
+}
+
+export function variationParamAddress(key) {
+  const p = VARIATION_PARAMS[key];
+  if (!p) throw new RangeError(`Unknown Variation parameter: ${key}`);
+  return paramAddress(BLOCK.PERFORMANCE_VARIATION, p.offset);
 }
 
 export function performanceCommonAddress(key) {
@@ -286,6 +318,15 @@ export function bankLsb(type, number) {
     throw new RangeError(`${bank.label} bank must be ${bank.first}–${bank.last}, got ${number}`);
   }
   return bank.lsbBase + (number - bank.first);
+}
+
+/** Inverse of bankLsb(): `{ type, number }` for a Performance bank LSB, or null (reserved / unknown). */
+export function bankFromLsb(lsb) {
+  for (const [type, bank] of Object.entries(BANKS)) {
+    const number = lsb - bank.lsbBase + bank.first;
+    if (Number.isInteger(lsb) && number >= bank.first && number <= bank.last) return { type, number };
+  }
+  return null;
 }
 
 export const PROGRAM_COUNT = 128;

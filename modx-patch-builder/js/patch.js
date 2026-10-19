@@ -1,35 +1,79 @@
 // Patch data model and the MIDI "send plan" for a patch. Pure — no DOM, no Web MIDI — so it
 // is unit-tested under Node.
 //
-// A patch is a named set of Parts. Each Part loads a single-Part Performance (Bank Select
-// MSB 63 + LSB + Program Change) onto its own channel, then optionally applies mixer-style
-// Control Changes. Split / transpose / Keyboard Control are NOT modelled yet: their Part
-// offsets are unverified (see modx-map.js).
+// A patch is a named set of Parts (layers). Each Part loads a single-Part Performance (Bank
+// Select MSB 63 + LSB + Program Change) onto its own channel, then optionally applies
+// mixer-style Control Changes. A patch also carries optional Reverb / Variation settings
+// (Parameter Change to the Performance Common effect blocks). Split / transpose / Keyboard
+// Control are NOT modelled yet: their Part offsets are unverified (see modx-map.js).
+//
+// "null" always means "don't send — keep whatever the MODX currently has".
 
-import { BANKS, CC, BANK_SELECT, PART_COUNT, PROGRAM_COUNT, bankLsb, partChannel } from './modx-map.js';
+import {
+  BANKS,
+  CC,
+  BANK_SELECT,
+  PART_COUNT,
+  PROGRAM_COUNT,
+  bankLsb,
+  partChannel,
+  reverbParamAddress,
+  variationParamAddress,
+} from './modx-map.js';
 import { controlChange, programChange } from './midi.js';
+import { buildParameterChange } from './sysex.js';
 
 export const PATCH_VERSION = 1;
 export const DEFAULT_SETTLE_MS = 200;
 
 /**
- * Per-Part controls sent as Control Changes. A value of `null` means "don't send — keep
- * whatever the loaded sound has". `centered` controls have 64 as their neutral value (CC 71–75
- * are offsets around 64; Pan is centre at 64) and are shown as −64…+63 in the UI.
- * `initial` is only where the slider starts when you switch a control on — not a claim about
- * the sound's own value. Order here is the order they are sent.
+ * Per-Part controls sent as Control Changes. `centered` controls have 64 as their neutral
+ * value (CC 71–75 are offsets around 64; Pan is centre at 64) and are shown as −64…+63.
+ * `group` decides where the UI puts it. `initial` is only where a control starts when you
+ * first touch it — not a claim about the sound's own value. Order here is the send order.
  */
 export const PART_CONTROLS = Object.freeze([
-  { key: 'volume', cc: CC.VOLUME, label: 'Volume', centered: false, initial: 100 },
-  { key: 'pan', cc: CC.PAN, label: 'Pan', centered: true, initial: 64 },
-  { key: 'expression', cc: CC.EXPRESSION, label: 'Expression', centered: false, initial: 127 },
-  { key: 'cutoff', cc: CC.CUTOFF, label: 'Cutoff', centered: true, initial: 64 },
-  { key: 'resonance', cc: CC.RESONANCE, label: 'Resonance', centered: true, initial: 64 },
-  { key: 'attack', cc: CC.ATTACK, label: 'Attack', centered: true, initial: 64 },
-  { key: 'decay', cc: CC.DECAY, label: 'Decay', centered: true, initial: 64 },
-  { key: 'release', cc: CC.RELEASE, label: 'Release', centered: true, initial: 64 },
-  { key: 'reverb', cc: CC.REVERB_SEND, label: 'Reverb send', centered: false, initial: 40 },
-  { key: 'variation', cc: CC.VARIATION_SEND, label: 'Variation send', centered: false, initial: 0 },
+  { key: 'volume', cc: CC.VOLUME, label: 'Volume', centered: false, initial: 100, group: 'strip' },
+  { key: 'pan', cc: CC.PAN, label: 'Pan', centered: true, initial: 64, group: 'strip' },
+  { key: 'reverb', cc: CC.REVERB_SEND, label: 'Reverb send', centered: false, initial: 40, group: 'strip' },
+  { key: 'variation', cc: CC.VARIATION_SEND, label: 'Variation send', centered: false, initial: 0, group: 'strip' },
+  { key: 'expression', cc: CC.EXPRESSION, label: 'Expression', centered: false, initial: 127, group: 'tone' },
+  { key: 'cutoff', cc: CC.CUTOFF, label: 'Cutoff', centered: true, initial: 64, group: 'tone' },
+  { key: 'resonance', cc: CC.RESONANCE, label: 'Resonance', centered: true, initial: 64, group: 'tone' },
+  { key: 'attack', cc: CC.ATTACK, label: 'Attack', centered: true, initial: 64, group: 'tone' },
+  { key: 'decay', cc: CC.DECAY, label: 'Decay', centered: true, initial: 64, group: 'tone' },
+  { key: 'release', cc: CC.RELEASE, label: 'Release', centered: true, initial: 64, group: 'tone' },
+]);
+
+/**
+ * Patch-wide effect settings (Performance Common, p.198). The effect *type* is not settable
+ * yet — it needs the Effect Parameter List — so only on/off, return, pan and the
+ * variation→reverb send are exposed.
+ */
+export const FX_UNITS = Object.freeze([
+  {
+    key: 'reverb',
+    label: 'Reverb',
+    address: reverbParamAddress,
+    controls: [
+      { key: 'return', param: 'RETURN', label: 'Return', min: 0, max: 127, initial: 64 },
+      { key: 'pan', param: 'PAN', label: 'Pan', min: 1, max: 127, initial: 64, centered: true },
+    ],
+  },
+  {
+    key: 'variation',
+    label: 'Variation',
+    address: variationParamAddress,
+    controls: [
+      { key: 'return', param: 'RETURN', label: 'Return', min: 0, max: 127, initial: 64 },
+      { key: 'pan', param: 'PAN', label: 'Pan', min: 1, max: 127, initial: 64, centered: true },
+      { key: 'toReverb', param: 'SEND_TO_REVERB', label: 'To reverb', min: 0, max: 127, initial: 0 },
+    ],
+  },
+]);
+
+export const SOUND_CATEGORIES = Object.freeze([
+  'Piano', 'E. Piano', 'Keys', 'Organ', 'Pad', 'Strings', 'Synth', 'Lead', 'Bass', 'Brass', 'Other',
 ]);
 
 export class PatchError extends Error {
@@ -43,6 +87,15 @@ export function newId() {
   const c = globalThis.crypto;
   if (c && typeof c.randomUUID === 'function') return c.randomUUID();
   return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function createFx() {
+  return Object.fromEntries(
+    FX_UNITS.map((unit) => [
+      unit.key,
+      { on: null, ...Object.fromEntries(unit.controls.map((c) => [c.key, null])) },
+    ]),
+  );
 }
 
 export function createPart(part) {
@@ -61,9 +114,11 @@ export function createPatch(name = 'New patch') {
     version: PATCH_VERSION,
     id: newId(),
     name,
+    set: '',
     notes: '',
     updated: new Date().toISOString(),
     parts: [createPart(0), createPart(1)],
+    fx: createFx(),
   };
 }
 
@@ -82,29 +137,63 @@ function intInRange(value, min, max, what) {
   return value;
 }
 
+const nullableInt = (value, min, max, what) =>
+  value === null || value === undefined ? null : intInRange(value, min, max, what);
+
+function normalizeBank(raw, where) {
+  const bankRaw = isObject(raw) ? raw : {};
+  const type = bankRaw.type;
+  if (!Object.hasOwn(BANKS, type)) throw new PatchError(`${where}: unknown bank type ${JSON.stringify(type)}`);
+  const number = intInRange(bankRaw.number, BANKS[type].first, BANKS[type].last, `${where} ${BANKS[type].label} bank`);
+  return { type, number };
+}
+
 export function normalizePart(raw) {
   if (!isObject(raw)) throw new PatchError('Part must be an object');
   const part = intInRange(raw.part, 0, PART_COUNT - 1, 'Part index');
   const where = `Part ${part + 1}`;
 
-  const bankRaw = isObject(raw.bank) ? raw.bank : {};
-  const type = bankRaw.type;
-  if (!Object.hasOwn(BANKS, type)) throw new PatchError(`${where}: unknown bank type ${JSON.stringify(type)}`);
-  const number = intInRange(bankRaw.number, BANKS[type].first, BANKS[type].last, `${where} ${BANKS[type].label} bank`);
-
   const controlsRaw = isObject(raw.controls) ? raw.controls : {};
   const controls = {};
   for (const { key, label } of PART_CONTROLS) {
-    const v = controlsRaw[key];
-    controls[key] = v === null || v === undefined ? null : intInRange(v, 0, 127, `${where} ${label}`);
+    controls[key] = nullableInt(controlsRaw[key], 0, 127, `${where} ${label}`);
   }
 
   return {
     part,
     label: typeof raw.label === 'string' ? raw.label.trim().slice(0, 40) : '',
-    bank: { type, number },
+    bank: normalizeBank(raw.bank, where),
     program: intInRange(raw.program, 0, PROGRAM_COUNT - 1, `${where} program`),
     controls,
+  };
+}
+
+export function normalizeFx(raw) {
+  const src = isObject(raw) ? raw : {};
+  const out = createFx();
+  for (const unit of FX_UNITS) {
+    const u = isObject(src[unit.key]) ? src[unit.key] : {};
+    if (u.on !== null && u.on !== undefined && typeof u.on !== 'boolean') {
+      throw new PatchError(`${unit.label} on/off must be true, false or null`);
+    }
+    out[unit.key].on = u.on ?? null;
+    for (const c of unit.controls) {
+      out[unit.key][c.key] = nullableInt(u[c.key], c.min, c.max, `${unit.label} ${c.label}`);
+    }
+  }
+  return out;
+}
+
+/** A named sound in the user's sound library: a Performance bank + program with a label. */
+export function normalizeSound(raw) {
+  if (!isObject(raw)) throw new PatchError('Sound must be an object');
+  if (typeof raw.name !== 'string' || raw.name.trim() === '') throw new PatchError('Sound needs a name');
+  const category = SOUND_CATEGORIES.includes(raw.category) ? raw.category : 'Other';
+  return {
+    name: raw.name.trim().slice(0, 40),
+    category,
+    bank: normalizeBank(raw.bank, 'Sound'),
+    program: intInRange(raw.program, 0, PROGRAM_COUNT - 1, 'Sound program'),
   };
 }
 
@@ -123,9 +212,11 @@ export function normalizePatch(raw) {
     version: PATCH_VERSION,
     id: typeof raw.id === 'string' && raw.id ? raw.id : newId(),
     name: raw.name.trim().slice(0, 60) || 'Untitled',
+    set: typeof raw.set === 'string' ? raw.set.trim().slice(0, 40) : '',
     notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 2000) : '',
     updated: typeof raw.updated === 'string' && raw.updated ? raw.updated : new Date().toISOString(),
     parts,
+    fx: normalizeFx(raw.fx),
   };
 }
 
@@ -135,7 +226,8 @@ export function normalizePatch(raw) {
 
 const partName = (p) => `Part ${p.part + 1}`;
 
-function loadSteps(p) {
+/** Bank Select MSB/LSB + Program Change for one Part: loads its sound. */
+export function buildLoadSteps(p) {
   const ch = partChannel(p.part);
   const lsb = bankLsb(p.bank.type, p.bank.number);
   return [
@@ -166,15 +258,39 @@ function controlSteps(p) {
   }));
 }
 
+export function buildFxSteps(fx, deviceNumber = 0) {
+  const steps = [];
+  for (const unit of FX_UNITS) {
+    const settings = fx[unit.key];
+    if (settings.on !== null) {
+      steps.push({
+        type: 'midi',
+        bytes: buildParameterChange(deviceNumber, unit.address('SWITCH'), [settings.on ? 1 : 0]),
+        label: `${unit.label}: ${settings.on ? 'On' : 'Off'}`,
+      });
+    }
+    for (const c of unit.controls) {
+      if (settings[c.key] === null) continue;
+      steps.push({
+        type: 'midi',
+        bytes: buildParameterChange(deviceNumber, unit.address(c.param), [settings[c.key]]),
+        label: `${unit.label} ${c.label} = ${settings[c.key]}`,
+      });
+    }
+  }
+  return steps;
+}
+
 /**
  * Steps to send one or more Parts: load every sound first, wait `settleMs` for the MODX to
- * finish loading, then apply the Control Changes (a CC sent mid-load could be overwritten by
- * the sound's own value). `settleMs` is an empirical, tunable delay — not a documented figure.
+ * finish loading, then apply the Control Changes and (if `fx` is given) the effect settings —
+ * a value sent mid-load could be overwritten by the sound's own. `settleMs` is an empirical,
+ * tunable delay, not a documented figure.
  */
-export function buildSendPlan(parts, { settleMs = DEFAULT_SETTLE_MS } = {}) {
+export function buildSendPlan(parts, { settleMs = DEFAULT_SETTLE_MS, fx = null, deviceNumber = 0 } = {}) {
   const list = (Array.isArray(parts) ? parts : [parts]).slice().sort((a, b) => a.part - b.part);
-  const steps = list.flatMap(loadSteps);
-  const ccs = list.flatMap(controlSteps);
-  if (ccs.length > 0) steps.push({ type: 'wait', ms: settleMs, label: `Wait ${settleMs} ms` }, ...ccs);
+  const steps = list.flatMap(buildLoadSteps);
+  const after = [...list.flatMap(controlSteps), ...(fx ? buildFxSteps(fx, deviceNumber) : [])];
+  if (after.length > 0) steps.push({ type: 'wait', ms: settleMs, label: `Wait ${settleMs} ms` }, ...after);
   return steps;
 }
