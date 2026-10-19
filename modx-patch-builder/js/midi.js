@@ -9,6 +9,7 @@
 // Chrome only (Web MIDI with SysEx permission). The page must be served from localhost or
 // https — see README.
 
+import { CC } from './modx-map.js';
 import { parseSysex, buildParameterChange, buildParameterRequest, buildDumpRequest, buildBulkDump } from './sysex.js';
 
 // ---------------------------------------------------------------------------
@@ -53,9 +54,14 @@ export function noteOff(channel, note) {
   return [0x80 | channel, note, 0];
 }
 
-/** CC 123 — silences everything stuck on a channel (used by the panic button). */
+/** CC 123 — releases notes on a channel (notes held by sustain / sostenuto keep sounding). */
 export function allNotesOff(channel) {
-  return controlChange(channel, 123, 0);
+  return controlChange(channel, CC.ALL_NOTES_OFF, 0);
+}
+
+/** CC 120 — silences everything on a channel, including held and keyboard-played notes. */
+export function allSoundOff(channel) {
+  return controlChange(channel, CC.ALL_SOUND_OFF, 0);
 }
 
 // ---------------------------------------------------------------------------

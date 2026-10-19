@@ -377,6 +377,9 @@ export const SYSTEM_PARAMS = Object.freeze({
   KEYBOARD_TRANSPOSE: Object.freeze({ offset: 0x07, min: 0x35, max: 0x4b, default: 0x40, note: '−11…+11 semitones' }),
   KEYBOARD_OCTAVE_SHIFT: Object.freeze({ offset: 0x08, min: 0x3d, max: 0x43, default: 0x40, note: '−3…+3 octaves' }),
   LOCAL_CONTROL: Object.freeze({ offset: 0x09, min: 0x00, max: 0x01, default: 0x01, note: '0 = Off, 1 = On' }),
+  RECEIVE_TRANSMIT_BANK_SELECT: Object.freeze({ offset: 0x14, min: 0x00, max: 0x01, default: 0x01, note: 'Off, On — gates Bank Select in and out (p.187 SW6)' }),
+  RECEIVE_TRANSMIT_PROGRAM_CHANGE: Object.freeze({ offset: 0x15, min: 0x00, max: 0x01, default: 0x01, note: 'Off, On — gates Program Change in and out (p.187 SW7)' }),
+  MIDI_IN_OUT: Object.freeze({ offset: 0x18, min: 0x00, max: 0x01, default: 0x00, note: '0 = MIDI (DIN), 1 = USB: which input feeds the tone generator (p.189)' }),
   MIDI_IO_MODE: Object.freeze({ offset: 0x30, min: 0x00, max: 0x01, default: 0x00, note: '0 = Multi, 1 = Single' }),
   MIDI_IO_CHANNEL: Object.freeze({ offset: 0x31, min: 0x00, max: 0x0f, default: 0x00, note: '0 = Ch 1 … 15 = Ch 16' }),
 });
@@ -498,7 +501,24 @@ export const CC = Object.freeze({
   DECAY: 75,
   REVERB_SEND: 91, // "effects 1 depth"
   VARIATION_SEND: 94, // "effects 4 depth"
+  // Channel Mode messages (value 0), p.188. All Sound Off also silences notes held by sustain /
+  // sostenuto and notes played on the keyboard; All Notes Off does neither (p.188, p.189).
+  ALL_SOUND_OFF: 120,
+  ALL_NOTES_OFF: 123,
   ref: REF.receiveFlow,
+});
+
+/**
+ * Identity Reply (p.186, p.188): `F0 7E 7F 06 02 43 00 41 dd dd mm 00 00 7F F7`. `dd dd` is the
+ * device family code; `mm` is the firmware version, `(version − 1.0) × 10`.
+ */
+export const IDENTITY = Object.freeze({
+  FAMILIES: Object.freeze({
+    MODX6: Object.freeze([0x56, 0x06]),
+    MODX7: Object.freeze([0x57, 0x06]),
+    MODX8: Object.freeze([0x58, 0x06]),
+  }),
+  ref: REF.formats,
 });
 
 /** CCs 71–75 are offsets centred on 64 (64 = no change; 0 = −64, 127 = +63). */

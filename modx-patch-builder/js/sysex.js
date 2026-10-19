@@ -4,7 +4,7 @@
 // All builders return plain arrays of byte values (0x00–0xFF) including F0 and F7.
 // `deviceNumber` is the raw `n` nibble (0–15) of the MIDI Device Number.
 
-import { SYSEX, MESSAGE_TYPE, findBulkBlock } from './modx-map.js';
+import { SYSEX, MESSAGE_TYPE, IDENTITY, findBulkBlock } from './modx-map.js';
 
 const { START, END, YAMAHA_ID, GROUP_ID, MODEL_ID } = SYSEX;
 
@@ -66,6 +66,29 @@ export function buildParameterRequest(deviceNumber, address) {
 export function buildDumpRequest(deviceNumber, address) {
   assertAddress(address);
   return [...header(MESSAGE_TYPE.DUMP_REQUEST, deviceNumber), MODEL_ID, ...address, END];
+}
+
+/**
+ * Universal Identity Request, `F0 7E 0n 06 01 F7` (p.188). The MODX answers whatever `n` is
+ * ("receives under omni").
+ */
+export function buildIdentityRequest(deviceNumber = 0) {
+  assertDeviceNumber(deviceNumber);
+  return [START, 0x7e, deviceNumber, 0x06, 0x01, END];
+}
+
+/**
+ * Parse an Identity Reply (`F0 7E 7F 06 02 43 00 41 dd dd mm … F7`). Returns
+ * `{ family, model, version }` — `model` is 'MODX6' / 'MODX7' / 'MODX8' or null for another
+ * family, `version` is `1 + mm / 10` — or null if the bytes are not a Yamaha identity reply.
+ */
+export function parseIdentityReply(bytes) {
+  const b = Array.from(bytes);
+  if (b.length < 12 || b[0] !== START || b[b.length - 1] !== END) return null;
+  if (b[1] !== 0x7e || b[3] !== 0x06 || b[4] !== 0x02 || b[5] !== YAMAHA_ID) return null;
+  const family = [b[8], b[9]];
+  const model = Object.entries(IDENTITY.FAMILIES).find(([, f]) => f[0] === family[0] && f[1] === family[1])?.[0] ?? null;
+  return { family, model, version: 1 + b[10] / 10 };
 }
 
 // --- Bulk Dump -------------------------------------------------------------
@@ -156,6 +179,11 @@ const TYPE_NAMES = {
 export function parseSysex(bytes) {
   const b = Array.from(bytes);
   const unknown = { kind: 'unknown' };
+  if (b[0] === START && b[1] === 0x7e && b.at(-1) === END) {
+    if (b.length === 6 && b[3] === 0x06 && b[4] === 0x01) return { kind: 'identityRequest', deviceNumber: b[2] };
+    const reply = parseIdentityReply(b);
+    return reply ? { kind: 'identityReply', ...reply } : unknown;
+  }
   if (b.length < 10 || b[0] !== START || b[b.length - 1] !== END) return unknown;
   if (b[1] !== YAMAHA_ID || b[3] !== GROUP_ID[0] || b[4] !== GROUP_ID[1]) return unknown;
 

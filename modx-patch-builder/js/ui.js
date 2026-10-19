@@ -4,8 +4,8 @@
 
 import { KEYBOARD_PART_COUNT, partChannel } from './modx-map.js';
 import { createPatch, createPart, buildSendPlan, buildLoadSteps, buildPlayStep, newId, DEFAULT_SETTLE_MS } from './patch.js';
-import { controlChange, noteOn, noteOff, allNotesOff } from './midi.js';
-import { toHex, fromHex } from './sysex.js';
+import { controlChange, noteOn, noteOff, allNotesOff, allSoundOff } from './midi.js';
+import { toHex, fromHex, buildIdentityRequest } from './sysex.js';
 import { exportBackup, importBackup } from './library.js';
 import { $, h, clampInt, setStatus } from './dom.js';
 import { renderStrips, renderFx, renderInspector } from './ui-patch.js';
@@ -25,6 +25,10 @@ const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', nu
 function describeMessage({ bytes, parsed }) {
   const status = bytes[0];
   if (status === 0xf0) {
+    if (parsed?.kind === 'identityRequest') return 'identity request';
+    if (parsed?.kind === 'identityReply') {
+      return `identity reply: ${parsed.model ?? `family ${toHex(parsed.family)}`} v${parsed.version.toFixed(1)}`;
+    }
     if (!parsed || parsed.kind === 'unknown') return 'SysEx (not a MODX message)';
     const addr = toHex(parsed.address);
     if (parsed.kind === 'bulkDump') {
@@ -158,16 +162,39 @@ export function mountApp({ midi, library, sounds, prefs }) {
     select.disabled = !midi.connected;
   }
 
+  // Identity check: proves the ports reach a MODX and that SysEx gets through.
+  let identity = null; // e.g. "MODX8 v1.0" once the MODX has answered
+  let identityNote = ''; // why there was no answer
+  let checkedPair = '';
+  let identityTimer = null;
+
+  function checkConnection() {
+    clearTimeout(identityTimer);
+    identity = null;
+    identityNote = '';
+    if (!midi.output || !midi.input) {
+      identityNote = 'choose both an input and an output in Settings to check the MODX is answering';
+      return refreshPorts();
+    }
+    checkedPair = `${midi.output.id}|${midi.input.id}`;
+    midi.send(buildIdentityRequest(0));
+    identityTimer = setTimeout(() => {
+      identityNote = 'no reply to the identity request — check the input port, MIDI IN/OUT = USB and the Device Number on the MODX';
+      refreshPorts();
+    }, 1500);
+    refreshPorts();
+  }
+
   function refreshPorts() {
     fillPortSelect(el.out, midi.outputs, midi.output);
     fillPortSelect(el.in, midi.inputs, midi.input);
     el.connect.hidden = midi.connected;
     if (!midi.connected) return;
-    setStatus(
-      el.status,
-      midi.output ? `Connected → ${midi.output.name}` : 'Connected — choose an output in Settings',
-      midi.output ? 'ok' : 'warn',
-    );
+    if (!midi.output) return setStatus(el.status, 'Connected — choose an output in Settings', 'warn');
+    if (midi.input && checkedPair !== `${midi.output.id}|${midi.input.id}`) return checkConnection();
+    const base = `Connected → ${midi.output.name}`;
+    if (identity) setStatus(el.status, `${base} · ${identity}`, 'ok');
+    else setStatus(el.status, identityNote ? `${base} — ${identityNote}` : base, identityNote ? 'warn' : 'ok');
   }
 
   async function connect() {
@@ -198,16 +225,28 @@ export function mountApp({ midi, library, sounds, prefs }) {
   el.live.addEventListener('change', () => prefs.set('live', el.live.checked));
   el.autoSend.addEventListener('change', () => prefs.set('autoSend', el.autoSend.checked));
 
+  $('check-connection').addEventListener('click', () => {
+    if (!midi.connected) return setStatus(el.status, 'Press Connect MIDI first', 'warn');
+    checkedPair = '';
+    refreshPorts();
+  });
+
   $('panic').addEventListener('click', () => {
     if (!output()) return setStatus(el.status, 'Choose a MIDI output first', 'warn');
-    for (let ch = 0; ch < 16; ch++) midi.send(allNotesOff(ch));
+    for (let ch = 0; ch < 16; ch++) midi.send(allSoundOff(ch)), midi.send(allNotesOff(ch));
   });
 
   // --- monitor -----------------------------------------------------------------
 
   const logLines = [];
   midi.addEventListener('message', (e) => {
-    const { direction, bytes } = e.detail;
+    const { direction, bytes, parsed } = e.detail;
+    if (direction === 'in' && parsed?.kind === 'identityReply') {
+      clearTimeout(identityTimer);
+      identityNote = '';
+      identity = `${parsed.model ?? 'unknown device'} v${parsed.version.toFixed(1)}`;
+      refreshPorts();
+    }
     if (!el.showNotes.checked && isNoise(bytes)) return;
     const note = describeMessage(e.detail);
     logLines.push(`${direction === 'in' ? 'IN ' : 'OUT'}  ${hexPreview(bytes)}${note ? `   ${note}` : ''}`);

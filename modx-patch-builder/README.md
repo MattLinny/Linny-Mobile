@@ -56,15 +56,28 @@ touched). "Hold to play" works from the screen regardless.
 
 ## MODX setup
 
-1. Connect the MODX to the computer with USB. On Windows you may need the Yamaha Steinberg
-   USB Driver; close any DAW or editor that has the MODX's MIDI port open.
-2. Set **MIDI I/O Mode** to **Multi** in the Utility settings, so Part *n* listens on
-   channel *n* (the Data List lists it as System parameter `00 00 30`: `00` = Multi,
-   `01` = Single; check the Reference Manual for the exact screen). If a layer stays
-   silent, check that Part's Part Switch, Mute and Volume on the MODX.
-3. Start from a Performance with the Parts you want to use.
-4. Leave the **Device Number** at its default unless you changed it; the page's *Device n*
-   box is the raw header nibble (0–15).
+The Data List (pp.187, 189) shows several switches that gate what the MODX accepts. If something
+"does nothing", check these first; **Settings → Check MODX connection** in the app tests the first
+three.
+
+1. **USB cable**, and close any DAW or editor that has the MODX's MIDI port open. On Windows you
+   may need the Yamaha Steinberg USB Driver. Use the **Port 1** MIDI port (Port 3 is the DIN
+   pass-through, p.189).
+2. **MIDI IN/OUT = USB.** The tone generator only listens to the input selected here
+   (System `00 00 18`: `00` = MIDI/DIN, `01` = USB; the default is MIDI).
+3. **MIDI Device Number** must not be *Off*; set it to *All* (the MODX then transmits as device 1)
+   or to the number in this page's *Device n* + 1. Parameter Changes and dumps are ignored
+   otherwise (p.186, p.187 SW4).
+4. **MIDI I/O Mode = Multi**, so Part *n* listens on channel *n* (System `00 00 30`: `00` = Multi,
+   `01` = Single).
+5. **Receive Bank Select** and **Receive Program Change** must be On (System `14` / `15`, default On)
+   or sounds will not change. *Learn from MODX* also needs them On to transmit.
+6. **Bulk Receive Switch** must be On for the MODX to answer a Dump Request (p.187 SW5).
+7. Start from a Performance with the Parts you want to use. If a layer stays silent, check that
+   Part's Part Switch, Mute and Volume.
+
+After **Connect MIDI** the badge shows e.g. `Connected → MODX-1 · MODX8 v1.0` once the MODX has
+answered an Identity Request. If it says *no reply*, one of the switches above is the likely cause.
 
 ## Run it
 

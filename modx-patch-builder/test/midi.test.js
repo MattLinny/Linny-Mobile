@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { controlChange, programChange, noteOn, noteOff, allNotesOff, ModxMidi } from '../js/midi.js';
+import { controlChange, programChange, noteOn, noteOff, allNotesOff, allSoundOff, ModxMidi } from '../js/midi.js';
 
 test('channel message builders', () => {
   assert.deepEqual(controlChange(0, 7, 100), [0xb0, 7, 100]);
@@ -10,6 +10,7 @@ test('channel message builders', () => {
   assert.deepEqual(noteOn(1, 60, 1), [0x91, 60, 1]);
   assert.deepEqual(noteOff(1, 60), [0x81, 60, 0]);
   assert.deepEqual(allNotesOff(3), [0xb3, 123, 0]);
+  assert.deepEqual(allSoundOff(3), [0xb3, 120, 0]); // also silences held and keyboard-played notes (p.188)
 });
 
 test('channel message builders validate their arguments', () => {

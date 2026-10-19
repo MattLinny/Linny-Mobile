@@ -152,7 +152,7 @@ test('parseSysex flags a corrupted bulk dump', () => {
 });
 
 test('parseSysex rejects anything that is not a MODX message', () => {
-  assert.equal(parseSysex([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]).kind, 'unknown'); // identity request
+  assert.equal(parseSysex([0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7]).kind, 'unknown'); // GM mode on
   assert.equal(parseSysex([0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x08, 0x31, 0, 0, 1, 0xf7]).kind, 'unknown'); // other model
   assert.equal(parseSysex([0x90, 0x3c, 0x40]).kind, 'unknown');
   assert.equal(parseSysex([]).kind, 'unknown');
@@ -232,4 +232,30 @@ test('parseSysex reports which byte count rule a bulk dump follows, and checks t
   assert.equal(short.block.sizeOk, false);
   // Unknown address → no block info
   assert.equal(parseSysex(buildBulkDump(0, [0x7a, 0, 0], [1, 2, 3])).block, null);
+});
+
+import { buildIdentityRequest, parseIdentityReply } from '../js/sysex.js';
+
+test('Identity Request: F0 7E 0n 06 01 F7 (p.188)', () => {
+  assert.deepEqual(buildIdentityRequest(), [0xf0, 0x7e, 0x00, 0x06, 0x01, 0xf7]);
+  assert.deepEqual(buildIdentityRequest(5), [0xf0, 0x7e, 0x05, 0x06, 0x01, 0xf7]);
+  assert.throws(() => buildIdentityRequest(16), RangeError);
+  assert.deepEqual(parseSysex(buildIdentityRequest(3)), { kind: 'identityRequest', deviceNumber: 3 });
+});
+
+test('Identity Reply: model from the family code, version = 1 + mm / 10', () => {
+  const reply = (dd1, dd2, mm) => [0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x43, 0x00, 0x41, dd1, dd2, mm, 0x00, 0x00, 0x7f, 0xf7];
+  assert.deepEqual(parseIdentityReply(reply(0x58, 0x06, 0)), { family: [0x58, 0x06], model: 'MODX8', version: 1 });
+  assert.equal(parseIdentityReply(reply(0x57, 0x06, 0)).model, 'MODX7');
+  assert.equal(parseIdentityReply(reply(0x56, 0x06, 0)).model, 'MODX6');
+  assert.equal(parseIdentityReply(reply(0x58, 0x06, 5)).version, 1.5);
+  assert.equal(parseIdentityReply(reply(0x01, 0x02, 0)).model, null, 'other Yamaha family');
+  assert.deepEqual(parseSysex(reply(0x58, 0x06, 12)), { kind: 'identityReply', family: [0x58, 0x06], model: 'MODX8', version: 2.2 });
+});
+
+test('Identity Reply parser rejects other manufacturers and malformed data', () => {
+  assert.equal(parseIdentityReply([0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x41, 0x00, 0x41, 0x58, 0x06, 0x00, 0x00, 0x00, 0x7f, 0xf7]), null);
+  assert.equal(parseIdentityReply([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]), null);
+  assert.equal(parseIdentityReply([]), null);
+  assert.equal(parseSysex([0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x43, 0x00, 0xf7]).kind, 'unknown');
 });

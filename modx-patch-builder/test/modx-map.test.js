@@ -249,3 +249,19 @@ test('Bulk Header addresses (pp.192–193)', () => {
   assert.throws(() => performanceBulkHeader('preset', 1, 128), RangeError);
   assert.throws(() => performanceEditBufferPartHeader(16), RangeError);
 });
+
+import { IDENTITY } from '../js/modx-map.js';
+
+test('System receive / transmit switches and MIDI IN/OUT (p.194)', () => {
+  assert.deepEqual(systemParamAddress('RECEIVE_TRANSMIT_BANK_SELECT'), [0x00, 0x00, 0x14]);
+  assert.deepEqual(systemParamAddress('RECEIVE_TRANSMIT_PROGRAM_CHANGE'), [0x00, 0x00, 0x15]);
+  assert.deepEqual(systemParamAddress('MIDI_IN_OUT'), [0x00, 0x00, 0x18]);
+  assert.equal(SYSTEM_PARAMS.MIDI_IN_OUT.default, 0, 'defaults to MIDI (DIN), USB must be chosen');
+  assert.equal(SYSTEM_PARAMS.RECEIVE_TRANSMIT_BANK_SELECT.default, 1);
+});
+
+test('Channel Mode CCs and identity families', () => {
+  assert.equal(CC.ALL_SOUND_OFF, 0x78);
+  assert.equal(CC.ALL_NOTES_OFF, 0x7b);
+  assert.deepEqual(IDENTITY.FAMILIES.MODX8, [0x58, 0x06]);
+});

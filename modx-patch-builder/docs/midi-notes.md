@@ -3,7 +3,7 @@
 Target: Yamaha **MODX** (original — not MODX+ or MODX M); developed against a MODX8.
 Source: the MODX Data List, page numbers as printed.
 
-**Transcribed so far:** pp. 187, 188, 190, 191, **192 (Bulk Dump Block)**, 193–198, plus the
+**Transcribed so far:** pp. 186–198 (text of 186–194 also supplied and cross-checked), plus the
 **Performance Part** table (p.207) and the **Zone Setting** table (p.210).
 **Supplied but not transcribed:** the rest of pp. 207–216 — Insertion A/B per Part (p.209), LFO and
 Arpeggio Part (p.210), Arpeggio / Motion Seq lanes (pp.208, 211–213), Scene Part, knob names and
@@ -259,6 +259,47 @@ name; the closest are **Part Switch** (`31 0p 16`) and the Receive bit fields (`
 not tell which one p.187 means, so treat "Hold to play" being silent as a possible Part Switch /
 Mute / Volume issue and check those on the MODX.
 
+## Switches that gate incoming messages — Verified (pp.186–189)
+
+The receive / transmit flow charts route messages through these System settings:
+
+| Message | Gated by |
+| --- | --- |
+| Note, Control Change (except Bank Select), Pitch Bend, aftertouch | MIDI I/O Mode / channel; in Multi mode the Part number, honouring the Part Receive Switch (SW1) |
+| **Bank Select** MSB/LSB | System **Bank Select Switch** (SW6; System `14`) |
+| **Program Change** | System **Program Change Switch** (SW7; System `15`) |
+| **SysEx**: Parameter Change / Request, Bulk Dump, Dump Request | System **MIDI Device Number** (SW4): must not be Off. When set to *All* the MODX transmits as device 1 |
+| **Bulk Dump / Dump Request** additionally | System **Bulk Receive Switch** (SW5) |
+| MIDI Master Volume | Device Number not Off |
+
+Parameter Change and Parameter Request have no further switch. Separately, **System `18`
+(MIDI IN/OUT)** selects whether DIN MIDI or USB feeds the tone generator (p.189 draws one
+diagram for each). USB offers Port 1 (tone generator) and Port 3 (DIN pass-through).
+
+**Transmit** (p.186): note / CC / Bank Select / Program Change leave on the Part's channel in Multi
+mode (SW1), which is why *Learn from MODX* accepts any channel. Bank Select and Program Change are
+only transmitted when their switches are On.
+
+Other receive-flow facts used by the app:
+- *Bank Select is actually executed when the Program Change arrives* (p.188) — hence CC 0, CC 32,
+  then Program Change, always in that order.
+- CC 71–75 and Pan are **relative to each Part's preset**, and "the effective range may be narrower
+  than the range you can designate" (p.188). CC 91 is Reverb Send, CC 94 Variation Send.
+- Reset All Controllers (CC 121) does not reset Bank Select, Program Change, Volume, Pan, Harmonic
+  Content, Release/Attack/Decay, Brightness or the effect depths.
+- **All Notes Off** (CC 123) leaves notes held by sustain / sostenuto sounding; **All Sound Off**
+  (CC 120) silences everything on the channel, keyboard-played notes included (pp.188–189). The
+  app's Panic sends both on all 16 channels.
+- The MODX sends Active Sensing (`FE`) every 200 ms; a receiver that has seen one and then hears
+  nothing for ~350 ms drops its buffer and silences everything. The app never sends `FE`.
+
+## Identity — Verified (pp.186, 188)
+
+Request `F0 7E 0n 06 01 F7` (any `n`: "receives under omni"). Reply
+`F0 7E 7F 06 02 43 00 41 dd dd mm 00 00 7F F7`, with family code `dd dd` = **MODX6 `56 06`, MODX7
+`57 06`, MODX8 `58 06`**, and `mm` = (firmware version − 1.0) × 10 (e.g. 1.5 → 5). The app sends the
+request when an input and output are both selected and shows the model and version in the badge.
+
 ## Unverified — do not rely on these
 
 ### Bulk Dump byte count and checksum
@@ -289,17 +330,22 @@ rule(s) the checksum satisfies (`MISMATCH` if none). Then set `BUILD_BYTE_COUNT_
 
 ### Other open points
 
-- **Device Number mapping.** The UI exposes the raw `n` nibble (0–15). Whether `n = 0` is
-  "Device Number 1" on the MODX's screen is assumed.
+- **Device Number mapping.** The UI exposes the raw `n` nibble (0–15). p.186 says that with the
+  MODX's Device Number set to *All* it transmits "via 1", so n = 0 ↔ Device Number 1 is very likely,
+  but the page never states the mapping for numbers 2–16.
 - **Parameter Request replies.** Expected to be a Parameter Change message (Yamaha convention);
   not stated on the pages supplied.
 - **Settle delay.** After Bank Select/Program Change the app waits (default 200 ms) before
   sending CCs. Empirical, not from a manual.
-- **Identity.** p.188 lists the Identity Reply family code for MODX8 as `58 06` (MODX6 `56 06`,
-  MODX7 `57 06`), read from a low-resolution screenshot. Not used by the app yet.
-- **Data List errata.** The same forum thread reports the "Motion Seq Part/Lane Settings" bulk
-  address as `34 1p 00`, not the `31 1p 00` printed on p.191. Treat printed tables as fallible
-  and prefer checking against a captured dump.
+- **Data List errata** (verify before trusting a printed address):
+  - p.192 prints the Curve and Live Set bulk headers as `0E 40 00` / `0E 41 00`, but p.193 assigns
+    `0E 40 nn` / `0E 41 nn` to Performance Library 25 / 26 and the edit buffers to `0E 50 00` /
+    `0E 51 00`. The code uses p.193.
+  - p.192's first table prints Motion Seq Part/Lane Settings at `34 1p 00`; its second table, p.191
+    and the parameter table (p.208) say `31 1p 00`. The code uses `31 1p 00`.
+  - p.187's receive flow draws the Dump Request with data bytes; p.188 defines it without.
+  - A MODX forum thread also reports the p.188 checksum wording as wrong (see above).
+  Treat printed tables as fallible and prefer checking against a captured dump.
 
 ## Web MIDI notes
 
