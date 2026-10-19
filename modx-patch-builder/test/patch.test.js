@@ -167,3 +167,74 @@ test('normalizeSound', () => {
   assert.throws(() => normalizeSound(null), PatchError);
   assert.throws(() => normalizeSound({ name: 'x', bank: { type: 'user', number: 9 }, program: 0 }), PatchError);
 });
+
+// --- keyboard play settings ----------------------------------------------------------
+
+import { buildPlayStep, PLAY_PARAMS } from '../js/patch.js';
+
+const pcm = (devNibble, part, offset, value) => [0xf0, 0x43, 0x10 | devNibble, 0x7f, 0x1c, 0x07, 0x31, part, offset, value, 0xf7];
+
+test('createPart has all play settings null', () => {
+  assert.deepEqual(createPart(0).play, { keyboard: null, mute: null, low: null, high: null, shift: null });
+  assert.deepEqual(PLAY_PARAMS.map((p) => p.key), ['keyboard', 'mute', 'low', 'high', 'shift']);
+});
+
+test('play steps are Parameter Changes to Part 31 0p xx (p.207)', () => {
+  const p = createPart(2);
+  assert.deepEqual(buildPlayStep(p, 'keyboard', true).bytes, pcm(0, 2, 0x17, 1));
+  assert.deepEqual(buildPlayStep(p, 'keyboard', false).bytes, pcm(0, 2, 0x17, 0));
+  assert.deepEqual(buildPlayStep(p, 'mute', true, 3).bytes, pcm(3, 2, 0x18, 1));
+  assert.deepEqual(buildPlayStep(p, 'low', 60).bytes, pcm(0, 2, 0x1e, 60));
+  assert.deepEqual(buildPlayStep(p, 'high', 59).bytes, pcm(0, 2, 0x1f, 59));
+  assert.deepEqual(buildPlayStep(p, 'shift', 0).bytes, pcm(0, 2, 0x2d, 0x40));
+  assert.deepEqual(buildPlayStep(p, 'shift', 12).bytes, pcm(0, 2, 0x2d, 0x4c));
+  assert.deepEqual(buildPlayStep(p, 'shift', -24).bytes, pcm(0, 2, 0x2d, 0x28));
+  assert.deepEqual(buildPlayStep(p, 'shift', 24).bytes, pcm(0, 2, 0x2d, 0x58));
+  assert.throws(() => buildPlayStep(p, 'nope', 1), RangeError);
+});
+
+test('a split: lower layer 0–59, upper layer 60–127 with +12 transpose', () => {
+  const lower = createPart(0);
+  lower.play = { keyboard: true, mute: null, low: 0, high: 59, shift: null };
+  const upper = createPart(1);
+  upper.play = { keyboard: true, mute: false, low: 60, high: 127, shift: 12 };
+  const plan = buildSendPlan([upper, lower]);
+  const sysex = plan.filter((s) => s.bytes?.[0] === 0xf0).map((s) => s.bytes);
+  assert.deepEqual(sysex, [
+    pcm(0, 0, 0x17, 1), pcm(0, 0, 0x1e, 0), pcm(0, 0, 0x1f, 59),
+    pcm(0, 1, 0x17, 1), pcm(0, 1, 0x18, 0), pcm(0, 1, 0x1e, 60), pcm(0, 1, 0x1f, 127), pcm(0, 1, 0x2d, 0x4c),
+  ]);
+  const types = plan.map((s) => s.type);
+  assert.equal(types.indexOf('wait') > 5, true, 'play settings come after the loads and the settle wait');
+  assert.ok(plan.findIndex((s) => s.bytes?.[0] === 0xf0) > types.indexOf('wait'));
+});
+
+test('play settings are sent after control changes and before effects', () => {
+  const p = createPart(0);
+  p.controls.volume = 90;
+  p.play.low = 36;
+  const fx = createFx();
+  fx.reverb.on = true;
+  const bytes = buildSendPlan([p], { fx }).filter((s) => s.type === 'midi').slice(3).map((s) => s.bytes);
+  assert.deepEqual(bytes[0], [0xb0, 7, 90]);
+  assert.deepEqual(bytes[1], pcm(0, 0, 0x1e, 36));
+  assert.deepEqual(bytes[2].slice(6, 9), [0x30, 0x41, 0x46]);
+});
+
+test('normalizePart validates play settings', () => {
+  const ok = (mutate, part = 0) => {
+    const p = createPart(part);
+    mutate(p.play);
+    return normalizePart(p);
+  };
+  assert.deepEqual(ok((pl) => { pl.low = 36; pl.high = 72; pl.shift = -12; pl.keyboard = true; }).play,
+    { keyboard: true, mute: null, low: 36, high: 72, shift: -12 });
+  assert.throws(() => ok((pl) => (pl.low = 128)), PatchError);
+  assert.throws(() => ok((pl) => (pl.shift = 25)), PatchError);
+  assert.throws(() => ok((pl) => (pl.shift = -25)), PatchError);
+  assert.throws(() => ok((pl) => (pl.keyboard = 1)), PatchError);
+  assert.throws(() => ok((pl) => { pl.low = 70; pl.high = 60; }), /above range high/);
+  assert.throws(() => ok((pl) => (pl.keyboard = true), 8), /cannot take keyboard control/);
+  assert.equal(ok((pl) => (pl.keyboard = false), 8).play.keyboard, false, 'Off is fine for Part 9+');
+  assert.deepEqual(normalizePart({ ...createPart(0), play: undefined }).play, createPart(0).play, 'older patches default');
+});

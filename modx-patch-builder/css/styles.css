@@ -394,3 +394,26 @@ dialog.picker::backdrop { background: rgba(0, 0, 0, 0.5); }
 .perform .strip.selected { border-color: var(--border); background: var(--bg); }
 .perform .play { padding: 0.7rem; }
 .perform #send-patch { font-size: 1.1rem; padding: 0.7rem 1.6rem; }
+
+/* --- play settings: badges and key range ------------------------------------------------------ */
+
+.strip-badges { display: flex; flex-wrap: wrap; gap: 0.25rem; min-height: 0; }
+.strip-badges:empty { display: none; }
+.chip-tag { padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--surface-3); color: var(--text); font-size: 0.7rem; font-family: var(--mono); }
+
+.keybed-wrap { display: grid; gap: 0.15rem; }
+.keybed { position: relative; height: 1.1rem; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.keybed-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--from, 0) * 100%);
+  width: calc(var(--span, 1) * 100%);
+  background: var(--accent);
+  border-radius: 3px;
+}
+.keybed.auto .keybed-range { opacity: 0.35; }
+.keybed-labels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.68rem; color: var(--muted); }
+.split { display: grid; gap: 0.4rem; }
+.split .slider-label { min-width: 4.2rem; }
+.split button { padding: 0.3rem 0.6rem; }

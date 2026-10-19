@@ -2,8 +2,8 @@
 // the MIDI monitor. Builds on ui-patch.js (strips, FX, inspector) and ui-sounds.js (picker).
 // No innerHTML anywhere — everything user-typed goes through textContent.
 
-import { PART_COUNT, partChannel } from './modx-map.js';
-import { createPatch, createPart, buildSendPlan, buildLoadSteps, newId, DEFAULT_SETTLE_MS } from './patch.js';
+import { KEYBOARD_PART_COUNT, partChannel } from './modx-map.js';
+import { createPatch, createPart, buildSendPlan, buildLoadSteps, buildPlayStep, newId, DEFAULT_SETTLE_MS } from './patch.js';
 import { controlChange, noteOn, noteOff, allNotesOff } from './midi.js';
 import { toHex, fromHex } from './sysex.js';
 import { exportBackup, importBackup } from './library.js';
@@ -76,6 +76,10 @@ export function mountApp({ midi, library, sounds, prefs }) {
   };
 
   const isSaved = () => library.get(patch.id) !== null;
+  const freePart = () => {
+    const used = new Set(patch.parts.map((p) => p.part));
+    return [...Array(KEYBOARD_PART_COUNT).keys()].find((i) => !used.has(i));
+  };
   const output = () => Boolean(midi.output);
   const livePossible = () => prefs.get('live') && output();
 
@@ -89,12 +93,15 @@ export function mountApp({ midi, library, sounds, prefs }) {
     markDirty,
     select,
     refreshStrips: () => renderStrips(ctx, el.strips),
+    refreshInspector: () => renderInspector(ctx, el.inspector),
     pickSound,
     sendPart: (part) => sendParts([part], `layer ${part.part + 1}`),
 
+    /** Layers are Parts 1–8: only those can be played from the keyboard. */
+    canAddPart: () => freePart() !== undefined,
+
     addPart() {
-      const used = new Set(patch.parts.map((p) => p.part));
-      const free = [...Array(PART_COUNT).keys()].find((i) => !used.has(i));
+      const free = freePart();
       if (free === undefined) return;
       patch.parts.push(createPart(free));
       patch.parts.sort((a, b) => a.part - b.part);
@@ -115,6 +122,12 @@ export function mountApp({ midi, library, sounds, prefs }) {
     sendControl(part, ctl, value) {
       if (value === null || !livePossible()) return;
       midi.send(controlChange(partChannel(part.part), ctl.cc, value));
+    },
+
+    /** Live play-setting change (keyboard control, range, transpose, mute). */
+    sendPlay(part, key, value) {
+      if (value === null || !livePossible()) return;
+      midi.send(buildPlayStep(part, key, value, midi.deviceNumber).bytes);
     },
 
     /** Live effect change while editing: `key` is 'on' or one of the unit's control keys. */

@@ -5,6 +5,9 @@ import {
   zoneSettingBlock,
   arpeggioPartBlock,
   partParamAddress,
+  zoneParamAddress,
+  noteName,
+  KEYBOARD_PART_COUNT,
   PART_PARAMS,
   bankLsb,
   partChannel,
@@ -51,12 +54,45 @@ test('Performance-level base addresses match the Data List values', () => {
   assert.deepEqual(BLOCK.BULK_FOOTER, [0x0f, 0x00, 0x00]);
 });
 
-test('unverified Part parameter offsets refuse to produce an address', () => {
-  for (const key of Object.keys(PART_PARAMS)) {
-    assert.equal(PART_PARAMS[key].offset, null, `${key} must stay null until verified`);
-    assert.throws(() => partParamAddress(0, key), /no verified address/);
-  }
-  assert.throws(() => partParamAddress(0, 'NOT_A_PARAM'), RangeError);
+test('Performance Part parameter addresses (p.207)', () => {
+  assert.deepEqual(partParamAddress(0, 'PART_SWITCH'), [0x31, 0x00, 0x16]);
+  assert.deepEqual(partParamAddress(0, 'KEYBOARD_CONTROL'), [0x31, 0x00, 0x17]);
+  assert.deepEqual(partParamAddress(5, 'KEYBOARD_CONTROL'), [0x31, 0x05, 0x17]);
+  assert.deepEqual(partParamAddress(0, 'MUTE_SWITCH'), [0x31, 0x00, 0x18]);
+  assert.deepEqual(partParamAddress(3, 'NOTE_LIMIT_LOW'), [0x31, 0x03, 0x1e]);
+  assert.deepEqual(partParamAddress(3, 'NOTE_LIMIT_HIGH'), [0x31, 0x03, 0x1f]);
+  assert.deepEqual(partParamAddress(15, 'VOLUME'), [0x31, 0x0f, 0x24]);
+  assert.deepEqual(partParamAddress(1, 'PAN'), [0x31, 0x01, 0x25]);
+  assert.deepEqual(partParamAddress(1, 'REVERB_SEND'), [0x31, 0x01, 0x29]);
+  assert.deepEqual(partParamAddress(1, 'VARIATION_SEND'), [0x31, 0x01, 0x2a]);
+  assert.deepEqual(partParamAddress(1, 'NOTE_SHIFT'), [0x31, 0x01, 0x2d]);
+  assert.throws(() => partParamAddress(16, 'VOLUME'), RangeError);
+  assert.throws(() => partParamAddress(0, 'NOPE'), RangeError);
+});
+
+test('Part parameter ranges: note shift is 0x40 ± 24, only Parts 1–8 take keyboard control', () => {
+  assert.equal(PART_PARAMS.NOTE_SHIFT.min, 0x40 - 24);
+  assert.equal(PART_PARAMS.NOTE_SHIFT.max, 0x40 + 24);
+  assert.equal(PART_PARAMS.NOTE_SHIFT.default, 0x40);
+  assert.equal(PART_PARAMS.NOTE_LIMIT_HIGH.default, 0x7f);
+  assert.equal(KEYBOARD_PART_COUNT, 8);
+});
+
+test('Zone Setting parameter addresses (p.210)', () => {
+  assert.deepEqual(zoneParamAddress(0, 'ZONE_SWITCH'), [0x31, 0x50, 0x00]);
+  assert.deepEqual(zoneParamAddress(2, 'ZONE_TRANSPOSE'), [0x31, 0x52, 0x03]);
+  assert.deepEqual(zoneParamAddress(2, 'NOTE_LIMIT_HIGH'), [0x31, 0x52, 0x05]);
+  assert.deepEqual(zoneParamAddress(2, 'ZONE_INTERNAL_SWITCH'), [0x31, 0x52, 0x06]);
+  assert.throws(() => zoneParamAddress(0, 'NOPE'), RangeError);
+});
+
+test('note names follow the Data List: C-2 = 0, C3 = 60, G8 = 127', () => {
+  assert.equal(noteName(0), 'C-2');
+  assert.equal(noteName(21), 'A-1');
+  assert.equal(noteName(60), 'C3');
+  assert.equal(noteName(61), 'C#3');
+  assert.equal(noteName(127), 'G8');
+  assert.throws(() => noteName(128), RangeError);
 });
 
 test('Bank Select LSB: Preset 1–32 → 0–31, User 1–5 → 32–36, Library 1–40 → 40–79', () => {

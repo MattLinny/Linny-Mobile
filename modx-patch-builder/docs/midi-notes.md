@@ -3,10 +3,13 @@
 Target: Yamaha **MODX** (original — not MODX+ or MODX M); developed against a MODX8.
 Source: the MODX Data List, page numbers as printed.
 
-**Transcribed so far:** pp. 187, 188, 190, 191, 193, 194, 195, 196, 197, 198.
-**Still needed:** p. 192 (Bulk Dump Block table, with byte counts) and pp. 199+ — above all the
-*Performance Part* and *Zone Setting* parameter tables, which hold Note Limit, Note Shift,
-Keyboard Control and the Part Receive Switch.
+**Transcribed so far:** pp. 187, 188, 190, 191, 193–198, plus the **Performance Part** table
+(p.207) and the **Zone Setting** table (p.210).
+**Supplied but not transcribed:** the rest of pp. 207–216 — Insertion A/B per Part (p.209), LFO and
+Arpeggio Part (p.210), Arpeggio / Motion Seq lanes (pp.208, 211–213), Scene Part, knob names and
+Controller sets (pp.213–216).
+**Still needed:** p. 192 (Bulk Dump Block table, with byte counts) and the Effect Parameter List
+(effect types and their parameters).
 
 Status key: **Verified** = read from the Data List. **Unverified** = needed by the code but not
 confirmed against the Data List or a real MODX; isolated in code and marked `TODO` / `UNVERIFIED`.
@@ -114,6 +117,61 @@ The effect **Type** (2 bytes at offset `00`, "refer to Effect Parameter List") a
 (`03` onward) are not transcribed: the Effect Parameter List has not been supplied. The app sends
 the rows above as Parameter Changes (`F0 43 1n 7F 1C 07 30 41 44 vv F7`, and so on).
 
+## Performance Part parameters — Verified (p.207), block `31 0p xx`
+
+p = Part 0–15 (Part 1 = `0`). Offsets, ranges and defaults in hex. Subset transcribed:
+
+| Offset | Parameter | Range | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `00`–`13` | Part Name 1–20 | `00`, `20`–`7E` | — | ASCII |
+| `16` | Part Switch | `00`–`01` | `01` | Off, On |
+| `17` | **Keyboard Control Switch** | `00`–`01` | `00` | Off, On. **Fixed to Off for Part 9 or later** |
+| `18` | Mute Switch | `00`–`01` | `00` | Off, On |
+| `1C` / `1D` | Velocity Limit Low / High | `01`–`7F` | `01` / `7F` | |
+| `1E` / `1F` | **Note Limit Low / High** | `00`–`7F` | `00` / `7F` | C-2 … G8 |
+| `24` | Volume | `00`–`7F` | `64` | |
+| `25` | Pan | `01`–`7F` | `40` | L63…C…R63 |
+| `29` / `2A` | Reverb Send / Variation Send | `00`–`7F` | `0C` / `00` | |
+| `2C` | Dry Level | `00`–`7F` | `7F` | |
+| `2D` | **Note Shift** | `28`–`58` | `40` | −24…+24 semitones; not for Drum Parts |
+
+The forum's claim that Keyboard Control is `31 0p 17` is therefore **confirmed**. Note numbers are
+plain MIDI notes in Yamaha naming: C-2 = 0, **C3 = 60 (middle C)**, G8 = 127.
+
+Not transcribed from p.207: categories (`14`, `15`), pitch-bend ranges, velocity sensitivity,
+Insertion FX Assign/Switch (`19`, `26`), Detune, Envelope Follower, Portamento, Micro Tuning,
+Insertion Connection / sends, Part Output Select (`3F`), and the Receive bit fields (`40`–`43`).
+
+**What the app does with this.** Per layer it can send Keyboard Control, Note Limit Low/High (the
+split), Note Shift (transpose) and Mute as Parameter Changes, after the sound has loaded.
+Only Parts 1–8 can be keyboard layers, so the UI offers at most 8 layers. A "split" is two layers
+whose ranges meet, e.g. layer 1 `C-2…B2` (0–59) and layer 2 `C3…G8` (60–127).
+
+## Zone Setting — Verified (p.210), block `31 5p xx`
+
+| Offset | Parameter | Range | Default |
+| --- | --- | --- | --- |
+| `00` | Zone Switch | `00`–`01` | `00` |
+| `01` | MIDI Transmit Channel | `00`–`0F`, `7F` (Off) | `7F` |
+| `02` | Zone Octave Shift | `3D`–`43` | `40` |
+| `03` | Zone Transpose | `35`–`4B` | `40` |
+| `04` / `05` | Note Limit Low / High | `00`–`7F` | `00` / `7F` |
+| `06` | Zone Internal Switch | `00`–`01` | `01` |
+| `07` | MIDI Volume | `00`–`7F` | `64` |
+| `08` | MIDI Pan | `00`–`7F` | `40` |
+| `09`–`0B` | MIDI Bank MSB / LSB / Program Number | `00`–`7F` | `00` |
+
+Zones shape what the keyboard *transmits* to external MIDI; the app does not use them. The
+transmit-switch bit fields at `0C`–`10` are not transcribed.
+
+## Insertion effects per Part — structure only (p.209)
+
+Insertion A is `31 2p xx` and Insertion B is `31 3p xx`: Type (2 bytes at `00`, "refer to Effect
+Parameter List"), Preset Number (`02`), Parameters 1–24 (2 bytes each from `03`), Side Chain Part
+(`43`). Without the Effect Parameter List, types and their parameters cannot be named, so the app
+does not set insertion effects. (`30 43 xx` / `30 44 xx` are the A/D-input insertions, a different
+thing.)
+
 ## Bank Select / Program Change — Verified (pp.187, 190–191)
 
 | MSB | Meaning |
@@ -144,21 +202,12 @@ LSB for both Performance MSBs: `0–31` = Preset 1–32, `32–36` = User 1–5,
 ## Channel routing — Verified (p.187, note [SW1])
 
 With MIDI I/O Mode = Multi, Part *n* receives on channel *n* — and the receive flow "complies
-with **Part Receive Switch**". A Part whose Receive Switch is off will ignore its channel, so
-"Hold to play" can be silent for that reason. The switch's offset is not known yet.
+with **Part Receive Switch**". The Performance Part table (p.207) has no parameter by exactly that
+name; the closest are **Part Switch** (`31 0p 16`) and the Receive bit fields (`40`–`43`). I could
+not tell which one p.187 means, so treat "Hold to play" being silent as a possible Part Switch /
+Mute / Volume issue and check those on the MODX.
 
 ## Unverified — do not rely on these
-
-### Part-level offsets within `31 0p xx` — TODO
-
-Volume, Pan, Note Limit Low/High, Note Shift, Keyboard Control and Receive Switch offsets are
-**not known**: the Performance Part table (pp.199+) has not been supplied. Zone Setting
-(`31 5p xx`) may hold related keyboard-zone settings; also not supplied.
-
-- `PART_PARAMS` in `js/modx-map.js` has every `offset` set to `null`, and `partParamAddress()`
-  throws until one is filled in. A test enforces this.
-- A forum post claims Keyboard Control = `31 0p 17`. **Unconfirmed**; recorded only as a comment.
-- Until these exist the app cannot split, transpose per Part, or toggle Keyboard Control.
 
 ### Bulk Dump byte count and checksum
 

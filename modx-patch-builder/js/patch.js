@@ -4,8 +4,9 @@
 // A patch is a named set of Parts (layers). Each Part loads a single-Part Performance (Bank
 // Select MSB 63 + LSB + Program Change) onto its own channel, then optionally applies
 // mixer-style Control Changes. A patch also carries optional Reverb / Variation settings
-// (Parameter Change to the Performance Common effect blocks). Split / transpose / Keyboard
-// Control are NOT modelled yet: their Part offsets are unverified (see modx-map.js).
+// (Parameter Change to the Performance Common effect blocks). Each Part also has keyboard
+// "play" settings — Keyboard Control, key range (split), transpose and mute — sent as Parameter
+// Changes to the Performance Part block (Data List p.207).
 //
 // "null" always means "don't send — keep whatever the MODX currently has".
 
@@ -14,9 +15,11 @@ import {
   CC,
   BANK_SELECT,
   PART_COUNT,
+  KEYBOARD_PART_COUNT,
   PROGRAM_COUNT,
   bankLsb,
   partChannel,
+  partParamAddress,
   reverbParamAddress,
   variationParamAddress,
 } from './modx-map.js';
@@ -72,6 +75,21 @@ export const FX_UNITS = Object.freeze([
   },
 ]);
 
+/**
+ * Per-Part "play" settings, each sent as a Parameter Change (`param` is a PART_PARAMS key).
+ * `null` = don't send. `shift` is stored in semitones (−24…+24); the MODX stores 0x40 + shift.
+ * Send order is the order listed.
+ */
+export const PLAY_PARAMS = Object.freeze([
+  { key: 'keyboard', param: 'KEYBOARD_CONTROL', label: 'Keyboard control', toData: (v) => (v ? 1 : 0) },
+  { key: 'mute', param: 'MUTE_SWITCH', label: 'Mute', toData: (v) => (v ? 1 : 0) },
+  { key: 'low', param: 'NOTE_LIMIT_LOW', label: 'Range low', toData: (v) => v },
+  { key: 'high', param: 'NOTE_LIMIT_HIGH', label: 'Range high', toData: (v) => v },
+  { key: 'shift', param: 'NOTE_SHIFT', label: 'Transpose', toData: (v) => 0x40 + v },
+]);
+
+export const SHIFT_RANGE = Object.freeze({ min: -24, max: 24 });
+
 export const SOUND_CATEGORIES = Object.freeze([
   'Piano', 'E. Piano', 'Keys', 'Organ', 'Pad', 'Strings', 'Synth', 'Lead', 'Bass', 'Brass', 'Other',
 ]);
@@ -105,6 +123,7 @@ export function createPart(part) {
     bank: { type: 'preset', number: 1 },
     program: 0,
     controls: Object.fromEntries(PART_CONTROLS.map((c) => [c.key, null])),
+    play: Object.fromEntries(PLAY_PARAMS.map((p) => [p.key, null])),
   };
 }
 
@@ -165,7 +184,32 @@ export function normalizePart(raw) {
     bank: normalizeBank(raw.bank, where),
     program: intInRange(raw.program, 0, PROGRAM_COUNT - 1, `${where} program`),
     controls,
+    play: normalizePlay(raw.play, part, where),
   };
+}
+
+function nullableBool(value, what) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'boolean') throw new PatchError(`${what} must be true, false or null`);
+  return value;
+}
+
+function normalizePlay(raw, part, where) {
+  const src = isObject(raw) ? raw : {};
+  const play = {
+    keyboard: nullableBool(src.keyboard, `${where} keyboard control`),
+    mute: nullableBool(src.mute, `${where} mute`),
+    low: nullableInt(src.low, 0, 127, `${where} range low`),
+    high: nullableInt(src.high, 0, 127, `${where} range high`),
+    shift: nullableInt(src.shift, SHIFT_RANGE.min, SHIFT_RANGE.max, `${where} transpose`),
+  };
+  if (play.keyboard === true && part >= KEYBOARD_PART_COUNT) {
+    throw new PatchError(`${where} cannot take keyboard control (only Parts 1–${KEYBOARD_PART_COUNT} can)`);
+  }
+  if (play.low !== null && play.high !== null && play.low > play.high) {
+    throw new PatchError(`${where} range low (${play.low}) is above range high (${play.high})`);
+  }
+  return play;
 }
 
 export function normalizeFx(raw) {
@@ -258,6 +302,21 @@ function controlSteps(p) {
   }));
 }
 
+/** One Parameter Change for a Part's play setting (`key` is a PLAY_PARAMS key). */
+export function buildPlayStep(part, key, value, deviceNumber = 0) {
+  const def = PLAY_PARAMS.find((p) => p.key === key);
+  if (!def) throw new RangeError(`Unknown play setting: ${key}`);
+  return {
+    type: 'midi',
+    bytes: buildParameterChange(deviceNumber, partParamAddress(part.part, def.param), [def.toData(value)]),
+    label: `${partName(part)}: ${def.label} = ${value}`,
+  };
+}
+
+function playSteps(p, deviceNumber) {
+  return PLAY_PARAMS.filter(({ key }) => p.play[key] !== null).map(({ key }) => buildPlayStep(p, key, p.play[key], deviceNumber));
+}
+
 export function buildFxSteps(fx, deviceNumber = 0) {
   const steps = [];
   for (const unit of FX_UNITS) {
@@ -283,14 +342,19 @@ export function buildFxSteps(fx, deviceNumber = 0) {
 
 /**
  * Steps to send one or more Parts: load every sound first, wait `settleMs` for the MODX to
- * finish loading, then apply the Control Changes and (if `fx` is given) the effect settings —
+ * finish loading, then apply the Control Changes, the play settings (keyboard control, range,
+ * transpose, mute) and (if `fx` is given) the effect settings —
  * a value sent mid-load could be overwritten by the sound's own. `settleMs` is an empirical,
  * tunable delay, not a documented figure.
  */
 export function buildSendPlan(parts, { settleMs = DEFAULT_SETTLE_MS, fx = null, deviceNumber = 0 } = {}) {
   const list = (Array.isArray(parts) ? parts : [parts]).slice().sort((a, b) => a.part - b.part);
   const steps = list.flatMap(buildLoadSteps);
-  const after = [...list.flatMap(controlSteps), ...(fx ? buildFxSteps(fx, deviceNumber) : [])];
+  const after = [
+    ...list.flatMap(controlSteps),
+    ...list.flatMap((p) => playSteps(p, deviceNumber)),
+    ...(fx ? buildFxSteps(fx, deviceNumber) : []),
+  ];
   if (after.length > 0) steps.push({ type: 'wait', ms: settleMs, label: `Wait ${settleMs} ms` }, ...after);
   return steps;
 }

@@ -39,17 +39,20 @@ Working now:
 - Sets, search, Perform mode (Up / Down step through patches), JSON backup of patches and names.
 - MIDI monitor and a Dump / Parameter Request tool.
 
+- **Split, transpose and Keyboard Control** per layer: key range (with a *Split at* helper),
+  transpose in semitones, Keyboard Control on/off and mute. Only layers 1–8 can be played from the
+  keyboard, so a patch has at most 8 layers. (From the Performance Part table, Data List p.207; not
+  yet tried on hardware.)
+
 **Not working yet:**
 
-- **Split point, transpose, Keyboard Control, per-Part insertion effects.** They need the Part-level
-  parameter offsets (`31 0p xx`) from the Data List's Performance Part table (pp.199+), which has not
-  been transcribed. The code refuses to guess them; see [docs/midi-notes.md](docs/midi-notes.md).
-- **Choosing the Reverb / Variation effect *type*.** Types are numbers in the separate Effect
-  Parameter List, which has not been supplied. Choose the type on the MODX for now.
+- **Insertion effects per layer and the Reverb / Variation *type*.** Both need the Effect Parameter
+  List, which has not been supplied. Choose effect types on the MODX for now.
+- **Reading values back** from the MODX into the editor.
 
-Until Keyboard Control is settable, the keyboard only plays the Parts whose Keyboard Control is
-already on in the Performance you start from; "Hold to play" works regardless (unless that Part's
-Receive Switch is off).
+Layers start from whatever Keyboard Control the Performance you begin with has; set **Keyboard
+control: On** on each layer you want to play from the keys (anything left on *As loaded* is not
+touched). "Hold to play" works from the screen regardless.
 
 ## MODX setup
 
@@ -57,8 +60,8 @@ Receive Switch is off).
    USB Driver; close any DAW or editor that has the MODX's MIDI port open.
 2. Set **MIDI I/O Mode** to **Multi** in the Utility settings, so Part *n* listens on
    channel *n* (the Data List lists it as System parameter `00 00 30`: `00` = Multi,
-   `01` = Single; check the Reference Manual for the exact screen). A Part whose
-   **Part Receive Switch** is off ignores its channel and will stay silent.
+   `01` = Single; check the Reference Manual for the exact screen). If a layer stays
+   silent, check that Part's Part Switch, Mute and Volume on the MODX.
 3. Start from a Performance with the Parts you want to use.
 4. Leave the **Device Number** at its default unless you changed it; the page's *Device n*
    box is the raw header nibble (0–15).
@@ -132,11 +135,11 @@ dependency, which needs your go-ahead first.
 
 ## Next steps
 
-1. **Part table offsets.** Add the Performance Part and Zone Setting table values (Data List
-   pp.199+) to `PART_PARAMS` in `js/modx-map.js`, then add key range / split, transpose and
-   Keyboard Control to the strips.
-2. **Effect types.** Add the Effect Parameter List so Reverb / Variation types can be chosen.
-3. **Per-Part insertion effects** (`31 2p`, `31 3p`), from the same pages.
+1. **Try it on the MODX** and report what behaves differently (Learn, Send, split, transpose).
+2. **Effect types.** Add the Effect Parameter List so Reverb / Variation types and per-layer
+   insertion effects (`31 2p`, `31 3p`, structure already known) can be chosen.
+3. **Transcribe the rest of pp.207–216** if more per-layer controls are wanted (envelope follower,
+   pitch bend range, velocity limits, arpeggiator, Scene Part).
 4. **Setlist order.** Sets and patches are alphabetical (natural order); allow manual ordering.
 5. **Read values back.** Parameter Request to load the current Performance into the editor.
 6. **Verify Bulk Dump rules** against a captured dump (see the notes doc).

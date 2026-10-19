@@ -3,17 +3,19 @@
 // Pure data and tiny helpers, no DOM / Web MIDI access, so Node tests can import it.
 //
 // Page references are to the MODX Data List ("MODX Data List" page numbers as printed).
-// Transcribed so far: pp. 187, 188, 190, 191, 193–198.
-// NOT yet supplied: p. 192 (Bulk Dump Block table: byte counts) and pp. 199+ (Performance
-// Part, Zone Setting and the rest of the Performance tables).
+// Transcribed so far: pp. 187, 188, 190, 191, 193–198, plus from pp. 207–216 the Performance
+// Part table (p.207) and the Zone Setting table (p.210). The rest of pp. 207–216 (Insertion,
+// LFO, Arpeggio Part, Motion Seq, Scene, knob names, controller sets) has been supplied but not
+// transcribed.
+// NOT yet supplied: p. 192 (Bulk Dump Block table: byte counts) and the Effect Parameter List.
 //
 // Anything not yet verified is marked TODO and deliberately has NO address, so the UI
 // cannot send a guessed value by accident. See docs/midi-notes.md.
 
 export const DATA_LIST = Object.freeze({
   model: 'MODX (original)',
-  transcribed: 'pp.187, 188, 190, 191, 193–198',
-  outstanding: 'p.192 (Bulk Dump Block), pp.199+ (Performance Part, Zone Setting, …)',
+  transcribed: 'pp.187, 188, 190, 191, 193–198, 207 (Performance Part), 210 (Zone Setting)',
+  outstanding: 'p.192 (Bulk Dump Block), Effect Parameter List',
 });
 
 const REF = Object.freeze({
@@ -25,6 +27,8 @@ const REF = Object.freeze({
   system: 'Data List p.194',
   performanceCommon: 'Data List p.197',
   effects: 'Data List p.198',
+  performancePart: 'Data List p.207',
+  zoneSetting: 'Data List p.210',
 });
 
 // ---------------------------------------------------------------------------
@@ -176,41 +180,82 @@ export function scenePartBlock(scene, part) {
 }
 
 // ---------------------------------------------------------------------------
-// Performance Part parameters (offsets within 31 0p xx)  — NOT VERIFIED
+// Performance Part parameters (offsets within 31 0p xx) — Verified (p.207)
 // ---------------------------------------------------------------------------
 
 /**
- * TODO: awaiting the "MIDI PARAMETER CHANGE TABLE (PERFORMANCE PART)" pages (Data List
- * pp.199+). Every offset is null on purpose; partParamAddress() refuses to build an address
- * until a verified offset is filled in. Do not fill these from memory or forum posts.
+ * Only Parts 1–8 (index 0–7) can be played from the keyboard: the table says Keyboard Control
+ * is "fixed to Off for Part 9 or later" (p.207).
  */
-export const PART_PARAMS = {
-  VOLUME: { offset: null, note: 'TODO: Part Volume offset' },
-  PAN: { offset: null, note: 'TODO: Part Pan offset' },
-  NOTE_LIMIT_LOW: { offset: null, note: 'TODO: Note Limit Low offset' },
-  NOTE_LIMIT_HIGH: { offset: null, note: 'TODO: Note Limit High offset' },
-  NOTE_SHIFT: { offset: null, note: 'TODO: Note Shift offset' },
-  KEYBOARD_CONTROL: {
-    offset: null,
-    // A forum post claims 31 0p 17. UNCONFIRMED — do not use until checked in the table.
-    note: 'TODO: Keyboard Control switch offset (forum claim 0x17 is unconfirmed)',
-  },
-  RECEIVE_SWITCH: {
-    offset: null,
-    // p.187 says Multi mode "complies with Part Receive Switch"; the offset is not known yet.
-    note: 'TODO: Part Receive Switch offset (honoured in MIDI I/O Mode = Multi, p.187)',
-  },
-};
+export const KEYBOARD_PART_COUNT = 8;
 
-/** Full 3-byte address of a Performance Part parameter, or throws while its offset is unverified. */
+/**
+ * A subset of the PERFORMANCE PART table. `min` / `max` are the printed hex data ranges.
+ * Note numbers are plain MIDI note numbers 0–127 (Yamaha naming: C-2 = 0, C3 = 60, G8 = 127).
+ */
+export const PART_PARAMS = Object.freeze({
+  PART_NAME: Object.freeze({ offset: 0x00, length: 20, note: '20 ASCII bytes, each 0 or 0x20–0x7E' }),
+  PART_SWITCH: Object.freeze({ offset: 0x16, min: 0x00, max: 0x01, default: 0x01, note: 'Off, On' }),
+  KEYBOARD_CONTROL: Object.freeze({
+    offset: 0x17, min: 0x00, max: 0x01, default: 0x00, note: 'Off, On; fixed Off for Part 9 or later',
+  }),
+  MUTE_SWITCH: Object.freeze({ offset: 0x18, min: 0x00, max: 0x01, default: 0x00, note: 'Off, On' }),
+  VELOCITY_LIMIT_LOW: Object.freeze({ offset: 0x1c, min: 0x01, max: 0x7f, default: 0x01 }),
+  VELOCITY_LIMIT_HIGH: Object.freeze({ offset: 0x1d, min: 0x01, max: 0x7f, default: 0x7f }),
+  NOTE_LIMIT_LOW: Object.freeze({ offset: 0x1e, min: 0x00, max: 0x7f, default: 0x00, note: 'C-2 … G8' }),
+  NOTE_LIMIT_HIGH: Object.freeze({ offset: 0x1f, min: 0x00, max: 0x7f, default: 0x7f, note: 'C-2 … G8' }),
+  VOLUME: Object.freeze({ offset: 0x24, min: 0x00, max: 0x7f, default: 0x64 }),
+  PAN: Object.freeze({ offset: 0x25, min: 0x01, max: 0x7f, default: 0x40, note: 'L63 … C … R63' }),
+  REVERB_SEND: Object.freeze({ offset: 0x29, min: 0x00, max: 0x7f, default: 0x0c }),
+  VARIATION_SEND: Object.freeze({ offset: 0x2a, min: 0x00, max: 0x7f, default: 0x00 }),
+  DRY_LEVEL: Object.freeze({ offset: 0x2c, min: 0x00, max: 0x7f, default: 0x7f }),
+  NOTE_SHIFT: Object.freeze({
+    offset: 0x2d, min: 0x28, max: 0x58, default: 0x40, note: '−24…+24 semitones; not available for Drum Parts',
+  }),
+});
+
+/** Full 3-byte address of a Performance Part parameter. */
 export function partParamAddress(part, key) {
   const param = PART_PARAMS[key];
   if (!param) throw new RangeError(`Unknown Part parameter: ${key}`);
-  if (param.offset === null) {
-    throw new Error(`Part parameter ${key} has no verified address yet. ${param.note}`);
-  }
   const [h, m] = performancePartBlock(part);
   return [h, m, param.offset];
+}
+
+/**
+ * ZONE SETTING block, 31 5p xx (p.210): the Part's keyboard zone for transmitting to external
+ * MIDI. Offsets 00–0B only; the transmit-switch bit fields at 0C–10 are not transcribed. The app
+ * does not use these yet — per-Part Note Limit / Note Shift above are what shape the internal
+ * sound.
+ */
+export const ZONE_PARAMS = Object.freeze({
+  ZONE_SWITCH: Object.freeze({ offset: 0x00, min: 0x00, max: 0x01, default: 0x00 }),
+  MIDI_TRANSMIT_CHANNEL: Object.freeze({ offset: 0x01, min: 0x00, max: 0x7f, default: 0x7f, note: '0–15 = Ch 1–16, 0x7F = Off' }),
+  ZONE_OCTAVE_SHIFT: Object.freeze({ offset: 0x02, min: 0x3d, max: 0x43, default: 0x40, note: '−3…+3' }),
+  ZONE_TRANSPOSE: Object.freeze({ offset: 0x03, min: 0x35, max: 0x4b, default: 0x40, note: '−11…+11' }),
+  NOTE_LIMIT_LOW: Object.freeze({ offset: 0x04, min: 0x00, max: 0x7f, default: 0x00 }),
+  NOTE_LIMIT_HIGH: Object.freeze({ offset: 0x05, min: 0x00, max: 0x7f, default: 0x7f }),
+  ZONE_INTERNAL_SWITCH: Object.freeze({ offset: 0x06, min: 0x00, max: 0x01, default: 0x01 }),
+  MIDI_VOLUME: Object.freeze({ offset: 0x07, min: 0x00, max: 0x7f, default: 0x64 }),
+  MIDI_PAN: Object.freeze({ offset: 0x08, min: 0x00, max: 0x7f, default: 0x40 }),
+  MIDI_BANK_MSB: Object.freeze({ offset: 0x09, min: 0x00, max: 0x7f, default: 0x00 }),
+  MIDI_BANK_LSB: Object.freeze({ offset: 0x0a, min: 0x00, max: 0x7f, default: 0x00 }),
+  MIDI_PROGRAM_NUMBER: Object.freeze({ offset: 0x0b, min: 0x00, max: 0x7f, default: 0x00, note: '1–128' }),
+});
+
+export function zoneParamAddress(part, key) {
+  const param = ZONE_PARAMS[key];
+  if (!param) throw new RangeError(`Unknown Zone parameter: ${key}`);
+  const [h, m] = zoneSettingBlock(part);
+  return [h, m, param.offset];
+}
+
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+/** Yamaha note naming as printed in the Data List: 0 = C-2, 60 = C3 (middle C), 127 = G8. */
+export function noteName(note) {
+  if (!Number.isInteger(note) || note < 0 || note > 127) throw new RangeError(`Note must be 0–127, got ${note}`);
+  return `${NOTE_NAMES[note % 12]}${Math.floor(note / 12) - 2}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -366,9 +411,10 @@ export const CC_CENTER = 64;
 // ---------------------------------------------------------------------------
 
 /**
- * With MIDI I/O Mode = Multi, Part n receives on channel n — "complies with Part Receive
- * Switch" (so a Part whose Receive Switch is off will ignore its channel). Part index 0–15
- * maps to the zero-based channel nibble 0–15 in a channel-voice status byte.
+ * With MIDI I/O Mode = Multi, Part n receives on channel n; the receive flow "complies with
+ * Part Receive Switch" (p.187). The Performance Part table has no parameter by that exact name
+ * (see Part Switch / Mute / Receive bit fields in docs/midi-notes.md). Part index 0–15 maps to
+ * the zero-based channel nibble 0–15 in a channel-voice status byte.
  */
 export function partChannel(part) {
   assertPart(part);
