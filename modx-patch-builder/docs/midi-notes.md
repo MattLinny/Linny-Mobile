@@ -1,17 +1,20 @@
 # MODX MIDI notes
 
-Target: Yamaha **MODX** (original — not MODX+ or MODX M).
-Source: MODX Data List, "MIDI Data Format", pp. 186–191, as supplied by the project owner.
-Per-item page numbers have not been supplied, so `js/modx-map.js` cites the range, not
-individual pages. Narrow them as tables are checked against the PDF.
+Target: Yamaha **MODX** (original — not MODX+ or MODX M); developed against a MODX8.
+Source: the MODX Data List, page numbers as printed.
 
-Status key: **Verified** = taken from the Data List by the owner. **Unverified** = needed by
-the code but not confirmed against the Data List or a real MODX. Unverified items are
-isolated in code and marked `TODO` / `UNVERIFIED`.
+**Transcribed so far:** pp. 187, 188, 190, 191, 193, 194, 195, 196, 197, 198.
+**Still needed:** p. 192 (Bulk Dump Block table, with byte counts) and pp. 199+ — above all the
+*Performance Part* and *Zone Setting* parameter tables, which hold Note Limit, Note Shift,
+Keyboard Control and the Part Receive Switch.
 
-## SysEx message formats — Verified
+Status key: **Verified** = read from the Data List. **Unverified** = needed by the code but not
+confirmed against the Data List or a real MODX; isolated in code and marked `TODO` / `UNVERIFIED`.
+Screenshots were read by eye, so a mistyped digit is possible — each verified value has a test.
 
-`n` is the MIDI Device Number (low nibble).
+## SysEx message formats — Verified (p.188)
+
+`n` is the MIDI Device Number (low nibble). `07` is the Model ID.
 
 | Message | Bytes |
 | --- | --- |
@@ -20,111 +23,162 @@ isolated in code and marked `TODO` / `UNVERIFIED`.
 | Dump Request | `F0 43 2n 7F 1C 07 [addrH] [addrM] [addrL] F7` |
 | Bulk Dump | `F0 43 0n 7F 1C [byte count MSB] [byte count LSB] 07 [addrH] [addrM] [addrL] [data…] [checksum] F7` |
 
-All address and data bytes are 7-bit (`00`–`7F`).
+All address and data bytes are 7-bit. For parameters of 2+ bytes the Parameter Change carries
+that many data bytes (p.188).
 
-## Address blocks — Verified
+## Parameter Base Address table — Verified (p.191)
 
-| Block | Address |
-| --- | --- |
-| System | `00 00 00` |
-| Performance Common | `30 40 00` |
-| Reverb | `30 41` |
-| Variation | `30 42` |
-| Master EQ | `30 45` |
-| Arpeggio Common | `30 47` |
-| Scene Common | `30 4C` |
-| Performance Part | `31 0p 00` (p = Part 0–15) |
-| Zone Setting | `31 5p 00` |
-| Arpeggio Part | `31 6p 00` |
-| AWM2 Element groups | `41 ep 00`, `42 ep 00` |
-| Drum Key | `5p kk 00` |
-| FM Common | `48 0p 00` |
-| FM Operator | `49 op 00` |
-| Bulk header / footer | `0E 00 00` / `0F 00 00` |
-
-Reading of the notation: in `31 0p 00` the middle byte is `0p`, i.e. high nibble `0`, low
-nibble = Part number. `31 5p 00` → `0x50 | p`; `31 6p 00` → `0x60 | p`. For Reverb,
-Variation, etc. only the first two bytes were given; the low byte is taken as `00` (block
-start). **How `e`, `o` and `k` pack into the AWM2 / FM / Drum Key patterns has not been
-stated**, so `modx-map.js` keeps those as plain strings with no address builder.
-
-## Bank Select / Program Change — Verified
-
-- Single-Part Performances load into **only the addressed Part**: Bank Select **MSB 63**,
-  then LSB, then Program Change 0–127 on that Part's channel.
-- LSB: `0–31` = Preset 1–32, `32–36` = User 1–5, `40–79` = Library 1–40.
-- Multi-Part Performances use MSB **64** instead.
-
-## Control Changes received per channel — Verified
-
-| CC | Function | Note |
+| Block | Top address | Notes |
 | --- | --- | --- |
-| 7 | Volume | |
+| System | `00 00 00` | |
+| Sequencer Setup | `00 05 00` | |
+| Micro Tuning User Table / Table Name | `00 3n 00` / `00 5n 00` | n = table 0–7 |
+| Curve User Table | `01 nn 00` | |
+| Live Set Bank Name | `02 00 00` | |
+| Live Set Page Name | `03 0p 00` | p = page 0–15 |
+| Live Set Page 1–8 / 9–16 Slot Table | `04 ps 00` / `05 ps 00` | p = page 0–7, s = slot 0–15 |
+| Bulk Header / Footer | `0E 00 00` / `0F 00 00` | |
+| Performance Common | `30 40 00` | |
+| Reverb, Variation | `30 41 00`, `30 42 00` | |
+| Insertion A / B for A/D | `30 43 00`, `30 44 00` | |
+| Master EQ, Master Effect | `30 45 00`, `30 46 00` | |
+| Arpeggio Common | `30 47 00` | |
+| Motion Seq Common / AD Part Lane | `30 48 00`, `30 49 00` | |
+| Motion Seq AD Part Lane Sequence | `30 lm 00` | l = lane 0–3, m = sequence 0–7 |
+| Super Knob Lane / Sequence / Settings | `30 4A 00`, `30 6m 00`, `30 4B 00` | m = sequence 0–7 |
+| Scene Common, Audition | `30 4C 00`, `30 4D 00` | |
+| Audio In Part 1 (A/D) / Part 2 (USB) | `30 4E 00`, `30 4F 00` | |
+| Assignable Knob Name | `30 50 00` | |
+| Common/AD Controller 1–13 / 14–16 | `30 51 00`, `30 52 00` | |
+| Performance Part | `31 0p 00` | p = Part 0–15 |
+| Motion Seq Part/Lane Settings | `31 1p 00` | |
+| Insertion A / B (per Part) | `31 2p 00`, `31 3p 00` | |
+| LFO | `31 4p 00` | |
+| Zone Setting | `31 5p 00` | |
+| Arpeggio Part | `31 6p 00` | |
+| Motion Seq Lane 1–4 Sequence | `32`–`35 sp 00` | s = sequence 0–7, p = Part |
+| Scene Part | `36 cp 00` | c = scene 0–7 |
+| Assignable Knob Name (per Part) | `37 0p 00` | |
+| Controller 1–13 / 14–16 (per Part) | `38 0p 00`, `38 1p 00` | |
+| Normal Part Element Group 1 (Oscillator + Amplitude + Pitch) | `41 ep 00` | e = element, p = Part |
+| Normal Part Element Group 2 (Filter + EQ + LFO) | `42 ep 00` | |
+| Drum Part Key Group 1 | `5p kk 00` | kk = key 0–72, p = Part 0–15 (Part is in the *high* byte) |
+| FM Part Common | `48 0p 00` | |
+| FM Part Operator | `49 op 00` | o = operator 0–7, p = Part |
+
+Notation: `0p`, `ep`, `op`, `sp`, `cp` are two nibbles of one byte (first letter = high nibble).
+The element range (0–7) is assumed: the printed note is cut off in the screenshot.
+
+`js/modx-map.js` has a builder for each Part-indexed form, with tests.
+
+## System parameters — Verified (p.194), block `00 00 xx`
+
+| Offset | Parameter | Range (hex) | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `00` | Tone Generator Volume | `00`–`7F` | `7F` | |
+| `01` | Tone Generator Note Shift | `28`–`58` | `40` | −24…+24 semitones |
+| `07` | Keyboard Transpose | `35`–`4B` | `40` | −11…+11 semitones |
+| `08` | Keyboard Octave Shift | `3D`–`43` | `40` | −3…+3 octaves |
+| `09` | Local Control | `00`–`01` | `01` | Off, On |
+| `30` | **MIDI I/O Mode** | `00`–`01` | `00` | `00` = **Multi**, `01` = Single |
+| `31` | MIDI I/O Channel | `00`–`0F` | `00` | Ch 1 … Ch 16 |
+
+Keyboard Transpose and Octave Shift are *global* keyboard settings, not per Part. They are
+**not** a substitute for per-Part Note Shift, which lives in the (not yet supplied) Performance
+Part table. System parameters are stored settings; the app does not write them.
+
+## Performance Common (p.197), block `30 40 xx` — partial
+
+| Offset | Parameter | Range (hex) | Default |
+| --- | --- | --- | --- |
+| `00`–`13` | Performance Name 1–20 | `00`, `20`–`7E` (ASCII) | — |
+| `1F` | Performance Pan | `01`–`7F` (L63…C…R63) | `40` |
+| `38` | Performance Volume | `00`–`7F` | `7F` |
+
+Other rows on p.197 (tempo, EG/FEG offsets, controller assignments, …) and the Reverb /
+Variation / Insertion-A tables on p.198 are not transcribed yet. Reverb Return/Pan/Switch are
+at offsets `44`/`45`/`46` of `30 41 xx` per p.198 if they are wanted later.
+
+## Bank Select / Program Change — Verified (pp.187, 190–191)
+
+| MSB | Meaning |
+| --- | --- |
+| `63` (`3F`) | Performance (Single Part): loads into **only the addressed Part** |
+| `64` (`40`) | Performance (Multi Part): changes **all Parts** |
+| `62` (`3E`) | Live Set pages, LSB `00`–`0F` = page 1–16, Program `0`–`15` = slot (receive only) |
+| `0` / `127` | GM Voice / GM Drum (LSB 0) |
+
+LSB for both Performance MSBs: `0–31` = Preset 1–32, `32–36` = User 1–5, `37–39` reserved,
+`40–79` = Library 1–40. Program Change `0`–`127` follows on the Part's channel.
+
+## Control Changes received per channel — Verified (p.187)
+
+| CC | Data List name | Notes |
+| --- | --- | --- |
+| 7 | Channel Volume | |
 | 10 | Pan | |
 | 11 | Expression | |
-| 71 | Resonance | offset, centred on 64 |
-| 72 | Release | offset, centred on 64 |
-| 73 | Attack | offset, centred on 64 |
-| 74 | Brightness / Cutoff | offset, centred on 64 |
-| 75 | Decay | offset, centred on 64 |
-| 91 | Reverb send | |
-| 94 | Variation send | |
+| 71 | Harmonic Content (resonance) | offset: `0` = −64, `64` = 0, `127` = +63 |
+| 72 | EG Release Time | offset |
+| 73 | EG Attack Time | offset |
+| 74 | Brightness (cutoff) | offset |
+| 75 | EG Decay Time | offset |
+| 91 | Effects 1 Depth (reverb send) | |
+| 94 | Effects 4 Depth (variation send) | |
 
-## Channel routing — Verified
+## Channel routing — Verified (p.187, note [SW1])
 
-With MIDI I/O Mode = **Multi**, Part *n* receives on channel *n*. The app uses Part
-index 0–15 as the zero-based channel nibble (Part 1 = channel 1 = status `B0`/`C0`).
+With MIDI I/O Mode = Multi, Part *n* receives on channel *n* — and the receive flow "complies
+with **Part Receive Switch**". A Part whose Receive Switch is off will ignore its channel, so
+"Hold to play" can be silent for that reason. The switch's offset is not known yet.
 
 ## Unverified — do not rely on these
 
 ### Part-level offsets within `31 0p xx` — TODO
 
-Volume, Pan, Note Limit Low/High, Note Shift, Keyboard Control switch and similar offsets are
-**not known yet**. The owner will supply screenshots of the "MIDI Parameter Change Table
-(Performance Part)" pages.
+Volume, Pan, Note Limit Low/High, Note Shift, Keyboard Control and Receive Switch offsets are
+**not known**: the Performance Part table (pp.199+) has not been supplied. Zone Setting
+(`31 5p xx`) may hold related keyboard-zone settings; also not supplied.
 
-- `PART_PARAMS` in `js/modx-map.js` has every `offset` set to `null`, and
-  `partParamAddress()` throws until one is filled in. A test enforces this.
-- A forum post claims Keyboard Control = `31 0p 17`. **Unconfirmed**; recorded only as a
-  comment.
-- Until these exist, the app cannot split, transpose or toggle Keyboard Control. It only loads
-  a sound into each Part and mixes it with CCs.
+- `PART_PARAMS` in `js/modx-map.js` has every `offset` set to `null`, and `partParamAddress()`
+  throws until one is filled in. A test enforces this.
+- A forum post claims Keyboard Control = `31 0p 17`. **Unconfirmed**; recorded only as a comment.
+- Until these exist the app cannot split, transpose per Part, or toggle Keyboard Control.
 
 ### Bulk Dump byte count and checksum
 
-The Data List text for these is reported by MODX users to be inaccurate. The code uses:
+The format is verified (p.188). What is not settled:
 
-- **Byte count** = Model ID (`07`) + 3 address bytes + data bytes — i.e. everything between
-  the count and the checksum. This is the Yamaha convention (e.g. documented for the Reface);
-  **not confirmed for the MODX**.
-- **Checksum** = `(−(07 + addrH + addrM + addrL + Σdata)) & 0x7F`. The Byte Count is
-  **excluded** and the Model ID is **included**. Source: a MODX/MODX+ forum poster
-  (secondary, not Yamaha) who says the Data List's own wording, which includes the Byte
-  Count, is wrong:
-  <https://yamahamusicians.com/forum/threads/modx-modx-quality-issues-with-data-list-documents.20588/>
+- **Byte count.** p.188 says "see the following BULK DUMP table for Address and Byte Count";
+  that table (p.192) has not been supplied. The code assumes Model ID + 3 address bytes + data
+  bytes (the span between the count and the checksum).
+- **Checksum.** p.188 defines it as "the value that results in a value of 0 for the lower 7 bits
+  when the Byte Count, Start Address, Data and Check sum itself are added". A MODX forum poster
+  reports the instrument does not do that: the Byte Count is *excluded* and the Model ID
+  *included* ([thread](https://yamahamusicians.com/forum/threads/modx-modx-quality-issues-with-data-list-documents.20588/)).
+  The poster is a secondary source and gave no formula.
 
-Both rules live in `bulkByteCount()` and `bulkDumpChecksum()` in `js/sysex.js`. **Check
-them against a real dump before sending Bulk Dumps to hardware**:
-
-1. Connect, open *Request from MODX* in the monitor, send a Dump Request.
-2. The monitor decodes any Bulk Dump that comes back and prints `byte count ok|MISMATCH` and
-   `checksum ok|MISMATCH`.
-3. If either says MISMATCH on a genuine dump, fix the function and update its test.
-
-Which addresses answer a Dump Request is not documented here either; the default address in
-the tool (`30 40 00`) is just the first block in the list.
+Both rules are implemented as `CHECKSUM_RULES.documented` and `.forum` in `js/sysex.js`. Builds
+use `BUILD_CHECKSUM_RULE` (`forum`). **To settle it with real hardware:** open *Request from
+MODX* in the monitor, send a Dump Request, and read the reply line — it prints
+`checksum ok (forum)`, `ok (documented)`, `ok (documented + forum)` (the two coincide only when
+the byte count is 7), or `MISMATCH`, plus `byte count ok|MISMATCH`. Then set
+`BUILD_CHECKSUM_RULE` / `bulkByteCount()` to match. Which addresses answer a Dump Request is not
+documented here; the tool's default (`30 40 00`) is just the first block.
 
 ### Other open points
 
 - **Device Number mapping.** The UI exposes the raw `n` nibble (0–15). Whether `n = 0` is
-  "Device Number 1" on the MODX's Utility screen is assumed, not confirmed.
-- **Parameter Request replies.** The reply is expected to be a Parameter Change message
-  (Yamaha convention); not confirmed for the MODX.
+  "Device Number 1" on the MODX's screen is assumed.
+- **Parameter Request replies.** Expected to be a Parameter Change message (Yamaha convention);
+  not stated on the pages supplied.
 - **Settle delay.** After Bank Select/Program Change the app waits (default 200 ms) before
-  sending CCs so the sound has loaded. That figure is empirical, not from a manual.
-- **Known Data List errata** reported by the same forum thread (also present in the Montage
-  list): the "Motion Seq Part/Lane Settings" bulk address is `34 1p 00`, not `31 1p 00`.
-  Treat the printed tables as fallible and prefer checking against a captured dump.
+  sending CCs. Empirical, not from a manual.
+- **Identity.** p.188 lists the Identity Reply family code for MODX8 as `58 06` (MODX6 `56 06`,
+  MODX7 `57 06`), read from a low-resolution screenshot. Not used by the app yet.
+- **Data List errata.** The same forum thread reports the "Motion Seq Part/Lane Settings" bulk
+  address as `34 1p 00`, not the `31 1p 00` printed on p.191. Treat printed tables as fallible
+  and prefer checking against a captured dump.
 
 ## Web MIDI notes
 

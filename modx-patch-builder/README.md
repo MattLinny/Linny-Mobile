@@ -19,9 +19,10 @@ Working now:
 - "Hold to play" audition per Part, optional live slider sending, MIDI monitor, and a
   Dump/Parameter Request tool.
 
-**Not working yet — split point, transpose and Keyboard Control.** They need Part-level
-addresses (`31 0p xx`) that have not been verified against the Data List. The code refuses
-to guess them; see [docs/midi-notes.md](docs/midi-notes.md). Until then the keyboard only
+**Not working yet — split point, transpose and Keyboard Control.** They need the Part-level
+parameter offsets (`31 0p xx`) from the Data List's Performance Part table (pp.199+), which
+has not been transcribed yet. The code refuses to guess them; see
+[docs/midi-notes.md](docs/midi-notes.md). Until then the keyboard only
 plays the Parts whose Keyboard Control is already on in the Performance you start from.
 
 ## MODX setup
@@ -29,7 +30,9 @@ plays the Parts whose Keyboard Control is already on in the Performance you star
 1. Connect the MODX to the computer with USB. On Windows you may need the Yamaha Steinberg
    USB Driver; close any DAW or editor that has the MODX's MIDI port open.
 2. Set **MIDI I/O Mode** to **Multi** in the Utility settings, so Part *n* listens on
-   channel *n* (check the MODX Reference Manual for the exact screen on your firmware).
+   channel *n* (the Data List lists it as System parameter `00 00 30`: `00` = Multi,
+   `01` = Single; check the Reference Manual for the exact screen). A Part whose
+   **Part Receive Switch** is off ignores its channel and will stay silent.
 3. Start from a Performance with the Parts you want to use.
 4. Leave the **Device Number** at its default unless you changed it; the page's *Device n*
    box is the raw header nibble (0–15).
@@ -89,8 +92,8 @@ covered by automated tests.
 
 ## Next steps
 
-1. **Part table offsets.** Add the "MIDI Parameter Change Table (Performance Part)" values
-   to `PART_PARAMS` in `js/modx-map.js`.
+1. **Part table offsets.** Add the Performance Part and Zone Setting table values (Data List
+   pp.199+) to `PART_PARAMS` in `js/modx-map.js`.
 2. **Split point.** Note Limit Low/High per Part, with a keyboard-style split picker.
 3. **Transpose.** Per-Part Note Shift (and octave buttons).
 4. **Keyboard Control.** Per-Part switch so layers and splits respond to the keyboard.

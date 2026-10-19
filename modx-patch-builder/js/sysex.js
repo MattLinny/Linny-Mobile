@@ -70,26 +70,38 @@ export function buildDumpRequest(deviceNumber, address) {
 
 // --- Bulk Dump -------------------------------------------------------------
 //
-// F0 43 0n 7F 1C [count MSB] [count LSB] 07 aH aM aL dd... [checksum] F7
+// F0 43 0n 7F 1C [count MSB] [count LSB] 07 aH aM aL dd... [checksum] F7        (Data List p.188)
 //
-// UNVERIFIED CONVENTIONS (the Data List text is reported to be wrong on this; see
-// docs/midi-notes.md). Both live in the two functions below so a captured MODX dump can
-// correct them in one place — use parseBulkDump() on a real dump to check.
+// Two things are still unconfirmed against real hardware, and both live in this block so a
+// captured MODX dump can settle them in one place (parseSysex() reports which rule a real
+// dump matches):
 //
-//  * Byte count  = Model ID + 3 address bytes + data bytes (everything between the count
-//                  and the checksum). Yamaha convention; not confirmed for the MODX.
-//  * Checksum    = two's complement (mod 128) of the sum of Model ID, address and data.
-//                  The Byte Count is NOT included, the Model ID IS (forum report).
+//  * Byte count — the Data List defers to its "Bulk Dump Block" table (p.192, not yet
+//    transcribed). Assumed: Model ID + 3 address bytes + data bytes.
+//  * Checksum — p.188 says the value that makes the lower 7 bits of "Byte Count, Start
+//    Address, Data and Check sum itself" add to 0 (rule `documented`). A MODX forum poster
+//    reports that is not what the instrument does: Byte Count excluded, Model ID included
+//    (rule `forum`). Builds use BUILD_CHECKSUM_RULE.
 
 export function bulkByteCount(dataLength) {
   return 1 + 3 + dataLength;
 }
 
-export function bulkDumpChecksum(address, data) {
+/** Bytes that are summed for each candidate checksum rule. */
+export const CHECKSUM_RULES = Object.freeze({
+  documented: (byteCount, address, data) => [(byteCount >> 7) & 0x7f, byteCount & 0x7f, ...address, ...data],
+  forum: (_byteCount, address, data) => [MODEL_ID, ...address, ...data],
+});
+
+export const BUILD_CHECKSUM_RULE = 'forum';
+
+const checksumOf = (bytes) => -bytes.reduce((acc, b) => acc + b, 0) & 0x7f;
+
+export function bulkDumpChecksum(address, data, rule = BUILD_CHECKSUM_RULE) {
   assertAddress(address);
   assertData(data);
-  const sum = [MODEL_ID, ...address, ...data].reduce((acc, b) => acc + b, 0);
-  return -sum & 0x7f;
+  if (!Object.hasOwn(CHECKSUM_RULES, rule)) throw new RangeError(`Unknown checksum rule: ${rule}`);
+  return checksumOf(CHECKSUM_RULES[rule](bulkByteCount(data.length), address, data));
 }
 
 export function buildBulkDump(deviceNumber, address, data) {
@@ -125,7 +137,8 @@ const TYPE_NAMES = {
 /**
  * Identify a SysEx message. Returns `{ kind: 'unknown' }` for anything that is not a
  * well-formed MODX message. For bulk dumps, `byteCountOk` and `checksumOk` report whether
- * the message matches the conventions documented above.
+ * the message matches the conventions documented above, and `checksumMatches` lists every
+ * candidate checksum rule it satisfies.
  */
 export function parseSysex(bytes) {
   const b = Array.from(bytes);
@@ -144,6 +157,14 @@ export function parseSysex(bytes) {
     const address = b.slice(8, 11);
     const data = b.slice(11, b.length - 2);
     const checksum = b[b.length - 2];
+    // Which candidate rules reproduce the checksum the sender actually wrote (using the
+    // byte count as received, not as we would compute it).
+    const checksumMatches =
+      data.length === 0
+        ? []
+        : Object.keys(CHECKSUM_RULES).filter(
+            (rule) => checksum === checksumOf(CHECKSUM_RULES[rule](byteCount, address, data)),
+          );
     return {
       kind,
       deviceNumber,
@@ -152,7 +173,8 @@ export function parseSysex(bytes) {
       byteCount,
       checksum,
       byteCountOk: byteCount === bulkByteCount(data.length),
-      checksumOk: data.length > 0 && checksum === bulkDumpChecksum(address, data),
+      checksumMatches,
+      checksumOk: checksumMatches.includes(BUILD_CHECKSUM_RULE),
     };
   }
 

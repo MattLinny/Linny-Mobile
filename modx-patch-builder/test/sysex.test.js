@@ -7,6 +7,8 @@ import {
   buildBulkDump,
   bulkDumpChecksum,
   bulkByteCount,
+  CHECKSUM_RULES,
+  BUILD_CHECKSUM_RULE,
   parseSysex,
   toHex,
   fromHex,
@@ -162,4 +164,36 @@ test('toHex / fromHex', () => {
   assert.deepEqual(fromHex('F0,43\n0A'), [0xf0, 0x43, 0x0a]);
   assert.throws(() => fromHex('F0 ZZ'), SyntaxError);
   assert.throws(() => fromHex('F0 123'), SyntaxError);
+});
+
+test('checksum rules: documented (Data List p.188) vs forum report differ once the byte count is not 7', () => {
+  // 5 data bytes → byte count 1 + 3 + 5 = 9 (MSB 0, LSB 9).
+  const address = [0x0e, 0x00, 0x00];
+  const data = [1, 2, 3, 4, 5];
+  // documented: 0 + 9 + 0x0E + 0 + 0 + 15 = 38 → 128 − 38 = 90
+  // forum:      7     + 0x0E + 0 + 0 + 15 = 36 → 128 − 36 = 92
+  assert.equal(bulkDumpChecksum(address, data, 'documented'), 90);
+  assert.equal(bulkDumpChecksum(address, data, 'forum'), 92);
+  assert.equal(BUILD_CHECKSUM_RULE, 'forum');
+  assert.equal(bulkDumpChecksum(address, data), 92);
+  assert.deepEqual(Object.keys(CHECKSUM_RULES).sort(), ['documented', 'forum']);
+  assert.throws(() => bulkDumpChecksum(address, data, 'nope'), RangeError);
+});
+
+test('parseSysex reports which checksum rule(s) a bulk dump satisfies', () => {
+  const address = [0x0e, 0x00, 0x00];
+  const data = [1, 2, 3, 4, 5];
+  const forum = buildBulkDump(0, address, data);
+  assert.deepEqual(parseSysex(forum).checksumMatches, ['forum']);
+  assert.equal(parseSysex(forum).checksumOk, true);
+
+  // A dump from an instrument that follows the documented wording.
+  const documented = [...forum];
+  documented[documented.length - 2] = 90;
+  const parsed = parseSysex(documented);
+  assert.deepEqual(parsed.checksumMatches, ['documented']);
+  assert.equal(parsed.checksumOk, false); // not what we build, but visibly a match for the other rule
+
+  // Both rules agree when the byte count happens to be 7 (3 data bytes).
+  assert.deepEqual(parseSysex(buildBulkDump(0, address, [1, 2, 3])).checksumMatches, ['documented', 'forum']);
 });

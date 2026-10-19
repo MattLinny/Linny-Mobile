@@ -54,8 +54,9 @@ function describeMessage({ bytes, parsed }) {
     if (!parsed || parsed.kind === 'unknown') return 'SysEx (not a MODX message)';
     const addr = toHex(parsed.address);
     if (parsed.kind === 'bulkDump') {
-      const ok = (flag) => (flag ? 'ok' : 'MISMATCH');
-      return `bulkDump @ ${addr}, ${parsed.data.length} data bytes, byte count ${ok(parsed.byteCountOk)}, checksum ${ok(parsed.checksumOk)}`;
+      const count = parsed.byteCountOk ? 'ok' : 'MISMATCH';
+      const sum = parsed.checksumMatches.length ? `ok (${parsed.checksumMatches.join(' + ')})` : 'MISMATCH';
+      return `bulkDump @ ${addr}, ${parsed.data.length} data bytes, byte count ${count}, checksum ${sum}`;
     }
     const data = parsed.data ? `, data ${toHex(parsed.data)}` : '';
     return `${parsed.kind} @ ${addr}${data}`;
