@@ -341,7 +341,7 @@ function renderStage(s) {
   const k = Math.min((W - 2 * pad) / Math.max(maxX - minX, 1), (380 - 2 * pad - 14) / Math.max(maxY - minY, 1), 8);
   const H = Math.max((maxY - minY) * k + 2 * pad + 14, 150);
   const ox = (W - (maxX - minX) * k) / 2, oy = (H - (maxY - minY) * k) / 2 - 7;
-  const X = (x) => (ox + (x - minX) * k).toFixed(1), Y = (y) => (oy + (y - minY) * k).toFixed(1);
+  const X = (x) => (ox + (x - minX) * k).toFixed(1), Y = (y) => (oy + (maxY - y) * k).toFixed(1);  // Lightkey's stage y points up
   const key = JSON.stringify([placed.map((l) => [l.b, l.channel, l.lightkey.x, l.lightkey.y, l.lightkey.name]), ghosts]);
   if (key === stageKey) return;
   stageKey = key;
