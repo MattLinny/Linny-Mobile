@@ -1,34 +1,73 @@
 # hue-relay
 
-Lightkey stays your cue list. `hue-relay` sits between Lightkey and the Hue bridge and streams
-all 20 bulbs in **one** Hue Entertainment packet (50 updates/second), instead of 20 separate commands.
+Lightkey stays your cue list. `hue-relay` sits between Lightkey and the Hue bridges and streams each
+bridge's bulbs in **one** Hue Entertainment packet (50 updates/second), instead of a separate command per bulb.
 
 ```
-Lightkey cue list ──Art-Net/sACN (localhost)──▶ hue-relay ──DTLS/UDP, 1 packet for all bulbs──▶ Hue bridge ──Zigbee──▶ bulbs
+Lightkey ──sACN──▶ hue-relay ─┬─DTLS/UDP, 1 packet per frame──▶ Hue bridge 1 ──Zigbee──▶ lights 1-10
+                              └─DTLS/UDP, 1 packet per frame──▶ Hue bridge 2 ──Zigbee──▶ lights 11-20
 ```
+
+**Why two bridges for 20 bulbs:** the Hue app allows up to 10 lights in an Entertainment area, and a bridge
+streams only one area at a time (checked on a real bridge: a second area's start is accepted but it stays
+inactive). Both bridges are fed from the same DMX frame, so the two halves change in step.
 
 ## Setup (macOS, same Mac as Lightkey)
 
-1. **Hue app:** Settings → Entertainment areas → create one area containing all 20 bulbs.
-   (The Hue v2 stream carries at most 20 channels per area. If the app won't put all 20 in one area, tell me.)
+1. **Hue app, on each bridge:** Settings → Entertainment areas → create one area with that bridge's bulbs (up to 10).
 2. **Install** (Python 3.10+):
    ```sh
    cd hue-relay
    python3 -m venv .venv && source .venv/bin/activate
    pip install -e .
    ```
-3. **Pair:** `hue-relay init --ip <bridge IP>` (omit `--ip` to look it up online). Press the bridge's link
-   button when asked. This writes `hue-relay.toml` (contains your bridge keys; it is git-ignored).
-4. **Match bulbs to channels:** `hue-relay areas` lists each Hue channel and the bulb on it. Edit `channels`
-   in `hue-relay.toml` so the list is in the order you patch the lights in Lightkey.
+3. **Pair each bridge, in patch order:** `hue-relay init --ip <bridge 1 IP>`, then `hue-relay init --ip <bridge 2 IP>`.
+   Press that bridge's link button when asked. Make the Entertainment area first; if you don't, the keys are
+   still saved and re-running `init` won't need the button. Each `init` adds the bridge to `hue-relay.toml`
+   (contains your bridge keys; it is git-ignored) and says which lights in the patch it drives.
+   `hue-relay forget --ip <IP>` removes a bridge (for example the office test bridge).
+4. **Match bulbs to channels:** `hue-relay areas` lists each bridge's Hue channels and the bulb on each. Edit
+   that bridge's `channels` in `hue-relay.toml` so the list is in the order you patch the lights in Lightkey.
 5. **Lightkey:**
-   - Patch 20 generic **RGB (3-channel)** fixtures back to back: light 1 at address 1, light 2 at 4, light 3 at 7 ... light 20 at 58.
-   - DMX output: **Art-Net** to `127.0.0.1` (or sACN).
+   - Patch generic **RGB (3-channel)** fixtures back to back: light 1 at address 1, light 2 at 4 ... light 20 at 58.
+     Bridge 1's lights come first, then bridge 2's.
+   - DMX output: **sACN (E1.31)** on Universe 1, multicast (default). Not Art-Net: Lightkey's own OLA helper holds
+     the Art-Net port and swallows packets sent to this Mac. Config: `sacn = true`, `universe = 1`.
    - Turn off Lightkey's own Hue output, or the two will fight over the bulbs.
 6. **Check the wiring without touching the lights:** `hue-relay monitor` shows one colored block per
-   light and which universe numbers Lightkey is sending. If it says a different universe than the
-   config, set `universe` in `hue-relay.toml`. (Art-Net universes on the wire start at 0, sACN at 1.)
-7. **Run:** `hue-relay run`. Leave it running during the service.
+   light (`|` between bridges) and which universe numbers Lightkey is sending.
+7. **Run:** the menu bar app below, or `hue-relay run` in Terminal.
+
+## The app (for any Mac)
+
+`macos/package.sh` builds a self-contained **Hue Relay.app** into `dist/` (Python and the relay are bundled), plus
+`dist/Hue-Relay-1.0.zip` to copy to other Macs. `--install` also copies it to `~/Applications`.
+
+- Opens the dashboard window on launch, sits in the Dock and in the menu bar (Live, Waiting for Lightkey,
+  No bridges, …). Closing the window keeps the relay running; click the Dock icon to reopen it.
+- Settings live in `~/Library/Application Support/Hue Relay/` on each Mac; a fresh install starts with no bridges
+  and sACN universe 1. Add bridges from the dashboard (**Add Bridge** finds bridges on the network and waits for the
+  link button).
+- Start at Login is in the menu bar menu; at login it starts without opening the window.
+- First launch on a Mac: allow Local Network access. The app is ad-hoc signed, so on another Mac right-click the
+  app and choose **Open** the first time (or allow it in System Settings → Privacy & Security). Apple silicon only.
+
+`macos/build.sh` still builds a developer version that runs the relay from this folder's `.venv`.
+
+## Dashboard
+
+`hue-relay run` serves a dashboard at http://127.0.0.1:4480 (menu bar: **Open Dashboard**, ⌘D). It shows each
+bridge (name, Zigbee channel, area and stream rate), every bulb with its live colour, Lightkey fixture number,
+DMX address and reachability, the bridge's other lights, and the Lightkey patch as a copyable table.
+
+- Click a bulb to flash it for 3 seconds (find which bulb is which).
+- Drag bulbs to change the patch order; it's saved to `hue-relay.toml` and takes effect immediately.
+- Select a bulb to see its product, model, colour range, firmware and lowest dim level, and to edit its name,
+  room and power-on setting on the bridge (**Apply power-on to all** sets every bulb in the area).
+- **Use area** appears when the Entertainment area was changed in the Hue app; it adopts the new bulbs.
+
+It only listens on 127.0.0.1. `--dashboard-port 0` turns it off. Last known bridge details are kept in
+`hue-relay.cache.json` so names still show while a bridge is offline.
 
 ## Compare against Lightkey's built-in Hue output
 
@@ -42,16 +81,15 @@ This is the real test of whether it fixes the popcorn.
 - `output.gamma`: raise above 1.0 if low levels look too bright.
 - The relay reconnects automatically if the stream drops.
 - While streaming, the Hue app and other Entertainment apps can't control those bulbs, and only one
-  stream can run per bridge. The relay releases the area when you stop it with Ctrl-C.
+  stream can run per bridge. If one bridge drops, the other keeps streaming while it reconnects. The relay releases the area when you stop it with Ctrl-C.
 
 ## What has and hasn't been verified
 
-Tested (`pytest`, 17 tests): Art-Net and sACN parsing, DMX → color mapping, the stream packet layout, the
-DTLS-PSK handshake and encrypted data against OpenSSL's DTLS server (with and without cookie exchange),
-the whole Art-Net → stream path, and pairing / area listing / start-stop against a fake bridge.
-The relay adds a median of ~10 ms and at most 20 ms (one frame) between a DMX change arriving and the packet leaving.
+Tests (`pytest`, 20 tests; needs a real OpenSSL on PATH, e.g. `brew install openssl@3` and
+`PATH=/opt/homebrew/opt/openssl@3/bin:$PATH` — macOS's LibreSSL can't act as the fake DTLS bridge):
+DMX parsing and mapping, the stream packet, the DTLS-PSK handshake, the whole DMX → stream path, two bridges
+each getting their half of the patch, config loading (including the old single-bridge format), and pairing
+against a fake bridge.
 
-**Not tested: a real Hue bridge, real bulbs, or Lightkey.** The fake bridge reflects my understanding of the
-Hue v2 API, and the DTLS client was verified against OpenSSL, not the bridge's own DTLS stack. Lightkey menu
-names above are from memory. `hue-relay test flash` is the first thing to run on site; if the handshake
-fails, send me the error message.
+On real hardware (office bridge, one bulb): pairing, `test flash`, and Lightkey → sACN → relay → bulb, also
+through the menu bar app. **Not yet tried: two real bridges at once, or 20 bulbs.**

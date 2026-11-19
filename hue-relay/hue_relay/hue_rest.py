@@ -22,10 +22,44 @@ class Area:
     channels: list[tuple[int, str]]  # (channel_id, description of the bulb)
 
 
-def discover_bridges() -> list[str]:
-    """Bridge IPs known to Philips' discovery service (needs internet)."""
-    with urllib.request.urlopen("https://discovery.meethue.com", timeout=10) as resp:
-        return [b["internalipaddress"] for b in json.load(resp)]
+def discover_bridges(timeout: float = 2.0) -> list[str]:
+    """Bridge IPs on this network: mDNS first (no internet needed), then Philips' discovery service."""
+    found = _mdns_bridges(timeout)
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        with urllib.request.urlopen("https://discovery.meethue.com", timeout=5, context=ctx) as resp:
+            found += [b["internalipaddress"] for b in json.load(resp)]
+    except (OSError, ValueError, KeyError, ImportError):
+        pass
+    return list(dict.fromkeys(found))
+
+
+def _mdns_bridges(timeout: float) -> list[str]:
+    """Ask for _hue._tcp.local over multicast DNS and collect the A records in the answers."""
+    import socket
+    import struct
+    name = b"".join(bytes([len(p)]) + p for p in (b"_hue", b"_tcp", b"local")) + b"\0"
+    query = struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + name + struct.pack(">HH", 12, 1)  # PTR, IN
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+    sock.settimeout(0.3)
+    ips: list[str] = []
+    try:
+        sock.sendto(query, ("224.0.0.251", 5353))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                data, addr = sock.recvfrom(9000)
+            except socket.timeout:
+                continue
+            if b"_hue" in data and addr[0] not in ips:
+                ips.append(addr[0])  # the bridge answers from its own address
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return ips
 
 
 class HueBridge:
@@ -36,7 +70,7 @@ class HueBridge:
         self._ssl.check_hostname = False
         self._ssl.verify_mode = ssl.CERT_NONE
 
-    def _request(self, method: str, path: str, body: dict | None = None):
+    def _request(self, method: str, path: str, body: dict | None = None, timeout: float = 10):
         headers = {"Content-Type": "application/json"}
         if self.app_key:
             headers["hue-application-key"] = self.app_key
@@ -44,18 +78,18 @@ class HueBridge:
             f"https://{self.ip}:{self.port}{path}", method=method, headers=headers,
             data=None if body is None else json.dumps(body).encode())
         try:
-            with urllib.request.urlopen(req, context=self._ssl, timeout=10) as resp:
+            with urllib.request.urlopen(req, context=self._ssl, timeout=timeout) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
             raise HueError(f"{method} {path}: HTTP {exc.code} {exc.read()[:200]!r}") from None
         except (urllib.error.URLError, TimeoutError) as exc:
             raise HueError(f"cannot reach bridge at {self.ip}: {exc}") from None
 
-    def pair(self, device_type: str = "hue-relay#lightkey", wait_s: float = 30.0) -> None:
+    def pair(self, device_type: str = "hue-relay#lightkey", wait_s: float = 30.0, cancelled=lambda: False) -> None:
         """Register with the bridge; the link button must be pressed first. Stores the keys."""
         deadline = time.monotonic() + wait_s
         while True:
-            reply = self._request("POST", "/api", {"devicetype": device_type, "generate_clientkey": True})
+            reply = self._request("POST", "/api", {"devicetype": device_type, "generateclientkey": True})
             item = reply[0] if reply else {}
             if "success" in item:
                 self.app_key = item["success"]["username"]
@@ -65,7 +99,9 @@ class HueBridge:
             if err.get("type") != 101:  # 101 = link button not pressed
                 raise HueError(f"pairing failed: {err.get('description', item)}")
             if time.monotonic() > deadline:
-                raise HueError("link button was not pressed in time")
+                raise HueError("Link button wasn't pressed in time")
+            if cancelled():
+                raise HueError("cancelled")
             time.sleep(1)
 
     def entertainment_areas(self) -> list[Area]:
@@ -91,6 +127,6 @@ class HueBridge:
             return {}
         return {s["id"]: devices.get(s.get("owner", {}).get("rid"), "?") for s in services}
 
-    def set_streaming(self, area_id: str, active: bool) -> None:
+    def set_streaming(self, area_id: str, active: bool, timeout: float = 10) -> None:
         self._request("PUT", f"/clip/v2/resource/entertainment_configuration/{area_id}",
-                      {"action": "start" if active else "stop"})
+                      {"action": "start" if active else "stop"}, timeout)

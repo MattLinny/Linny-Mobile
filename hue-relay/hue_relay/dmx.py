@@ -49,10 +49,12 @@ class DmxStore:
         self._lock = threading.Lock()
         self._universes: dict[int, bytes] = {}
         self.last_rx: float | None = None  # monotonic time of the last packet
+        self.packets: dict[int, int] = {}  # packets received per universe, for the dashboard's rate
 
     def update(self, universe: int, data: bytes) -> None:
         with self._lock:
             self._universes[universe] = bytes(data).ljust(512, b"\x00")
+            self.packets[universe] = self.packets.get(universe, 0) + 1
             self.last_rx = time.monotonic()
 
     def get(self, universe: int) -> bytes | None:

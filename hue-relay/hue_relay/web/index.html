@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hue Relay</title>
+<style>
+:root {
+  --bg: #0c0d0f;
+  --panel: #15171a;
+  --panel-2: #1b1e22;
+  --raised: #22262b;
+  --line: rgba(255,255,255,.07);
+  --line-2: rgba(255,255,255,.12);
+  --text: #eceef1;
+  --dim: #8e949c;
+  --faint: #5d636b;
+  --green: #32d74b;
+  --amber: #ffb340;
+  --red: #ff5a50;
+  --blue: #4c9dff;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+
+/* header */
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
+  padding: 14px 24px; background: rgba(12,13,15,.86); backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--line); }
+.brand, .pill, .stat .v, .stat .k { white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+.brand-mark { width: 22px; height: 22px; border-radius: 6px;
+  background: conic-gradient(from 200deg, #ff5a50, #ffb340, #32d74b, #4c9dff, #bf5af2, #ff5a50);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.pill { display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 12px;
+  border-radius: 13px; background: var(--panel-2); border: 1px solid var(--line); font-weight: 500; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(50,215,75,.6); }
+.dot.warn { background: var(--amber); }
+.dot.bad { background: var(--red); }
+.spacer { flex: 1; }
+.stats { display: flex; gap: 22px; }
+.stat { display: flex; flex-direction: column; align-items: flex-end; }
+.stat .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
+.stat .v { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* layout */
+main { display: grid; grid-template-columns: minmax(0,1fr) 300px; gap: 20px; padding: 20px 24px 32px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  header { padding: 12px 16px; }
+  .stats { order: 3; width: 100%; justify-content: space-between; gap: 12px; }
+  .stat { align-items: flex-start; }
+  main { padding: 16px; }
+  .card-head { flex-wrap: wrap; }
+}
+.col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.card-head { display: flex; align-items: center; gap: 12px; padding: 16px 18px 14px; }
+.card-title { font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
+.ip { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+.meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.meta > div { padding: 9px 18px; border-right: 1px solid var(--line); min-width: 0; }
+.meta > div:last-child { border-right: 0; }
+.meta .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
+.meta .v { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+.banner { display: flex; align-items: center; gap: 12px; margin: 14px 18px 0; padding: 9px 12px;
+  border-radius: 10px; background: rgba(255,179,64,.1); border: 1px solid rgba(255,179,64,.25); color: var(--amber); }
+.banner.err { background: rgba(255,90,80,.1); border-color: rgba(255,90,80,.25); color: var(--red); }
+.btn { height: 26px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line-2);
+  background: var(--raised); cursor: pointer; font-weight: 500; }
+.btn:hover { background: #2a2f35; }
+.btn.small { height: 22px; padding: 0 9px; font-size: 12px; }
+.btn { font-family: -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; }
+.row-end { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 4px; }
+
+/* tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; padding: 18px; }
+.tile { position: relative; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
+  cursor: pointer; user-select: none; transition: border-color .15s, transform .15s; }
+.tile:hover { border-color: var(--line-2); }
+.tile.dragging { opacity: .35; }
+.tile.over { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.tile.ident { border-color: #fff; box-shadow: 0 0 0 1px #fff, 0 0 22px rgba(255,255,255,.25); }
+.swatch { position: relative; height: 84px; margin: 6px 6px 0; border-radius: 8px; background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); overflow: hidden; }
+.swatch .glow { position: absolute; inset: 0; transition: background-color 60ms linear, box-shadow 60ms linear; }
+.tile.off .swatch::after { content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(135deg, rgba(255,90,80,.0) 0 7px, rgba(255,90,80,.16) 7px 9px); }
+.num { position: absolute; top: 12px; left: 12px; z-index: 1; min-width: 22px; height: 22px; padding: 0 6px;
+  border-radius: 11px; display: grid; place-items: center; font: 600 11.5px/1 var(--mono);
+  background: rgba(0,0,0,.55); backdrop-filter: blur(6px); color: #fff; }
+.tile-body { padding: 9px 11px 10px; }
+.tile-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-sub { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--dim);
+  font: 11.5px/1.2 var(--mono); }
+.tile-sub .dot { width: 6px; height: 6px; margin-left: auto; }
+.tile.sel { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.type { margin-top: 3px; color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gamut { display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 4px; border-radius: 4px; text-align: center;
+  font: 600 10px/15px var(--mono); background: var(--raised); color: var(--text); }
+.detail-sw { width: 100%; height: 56px; border-radius: 8px; margin: 0 0 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.detail { padding: 0 16px 16px; }
+.detail .kv { padding: 0; align-items: center; }
+.detail .divider { grid-column: 1 / -1; height: 1px; background: var(--line); margin: 4px 0; }
+.field { width: 100%; max-width: 170px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line-2);
+  background: var(--bg); color: var(--text); font: 12.5px -apple-system, BlinkMacSystemFont, sans-serif; text-align: right; }
+select.field { text-align-last: right; cursor: pointer; }
+.field:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(76,157,255,.25); }
+.msg { min-height: 16px; margin-top: 10px; font-size: 12px; text-align: right; }
+.msg.ok { color: var(--green); } .msg.bad { color: var(--red); }
+.rgb { margin-top: 2px; color: var(--faint); font: 11px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+
+.others { padding: 0 18px 18px; }
+.section-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint);
+  font-weight: 600; margin: 2px 0 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--dim); font-size: 12px; }
+.chip .dot { width: 6px; height: 6px; }
+
+/* side */
+.side-head { display: flex; align-items: center; padding: 14px 16px 10px; }
+.side-head .card-title { font-size: 14px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint);
+  font-weight: 600; padding: 6px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  background: var(--panel-2); }
+td { padding: 6px 16px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+tr:last-child td { border-bottom: 0; }
+td.m { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+td .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 8px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+tr.over-limit td { color: var(--red); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; padding: 4px 16px 16px; }
+.kv .k { color: var(--dim); }
+.kv .v { text-align: right; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.btn.primary { background: var(--blue); border-color: transparent; color: #fff; }
+.btn.primary:hover { background: #5ea8ff; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--dim); }
+.btn.ghost:hover { background: var(--raised); color: var(--text); }
+.btn:disabled { opacity: .45; cursor: default; }
+.empty-title { font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 14px; }
+.edit-kv { align-items: center; padding-bottom: 6px; }
+.num-field { max-width: 90px; font-family: var(--mono); }
+.num-field::-webkit-inner-spin-button, .num-field::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px;
+  background: rgba(0,0,0,.55); backdrop-filter: blur(6px); }
+.overlay[hidden] { display: none; }
+.sheet { width: min(520px, 100%); max-height: calc(100vh - 48px); overflow: auto; background: var(--panel);
+  border: 1px solid var(--line-2); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+.sheet-head { display: flex; align-items: center; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+.sheet-body { padding: 16px 18px 18px; }
+.list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.list-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.list-row:last-child { border-bottom: 0; }
+.list-row .name { font-weight: 500; }
+.list-row .sub { color: var(--dim); font: 11.5px var(--mono); }
+.list-row.pick { cursor: pointer; }
+.list-row.pick:hover { background: var(--panel-2); }
+.list-row.pick.on { background: rgba(76,157,255,.12); }
+.radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; }
+.on .radio { border: 5px solid var(--blue); }
+.manual { display: flex; gap: 8px; margin-top: 14px; }
+.manual .field { max-width: none; flex: 1; text-align: left; font-family: var(--mono); }
+.sheet-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.big { text-align: center; padding: 18px 0 8px; }
+.big .count { font: 600 44px/1 var(--mono); font-variant-numeric: tabular-nums; margin: 14px 0 6px; }
+.big .line { font-size: 15px; font-weight: 500; }
+.big .ip { display: block; margin-top: 4px; }
+.err-text { color: var(--red); margin-top: 10px; }
+.empty { padding: 60px 24px; text-align: center; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="brand-mark"></div>Hue Relay</div>
+  <div class="pill" id="status"><span class="dot"></span><span>Connecting</span></div>
+  <div class="spacer"></div>
+  <div class="stats">
+    <div class="stat"><span class="k">Input</span><span class="v" id="s-input">—</span></div>
+    <div class="stat"><span class="k">Packets</span><span class="v" id="s-rate">—</span></div>
+    <div class="stat"><span class="k">Last DMX</span><span class="v" id="s-age">—</span></div>
+    <div class="stat"><span class="k">Lights</span><span class="v" id="s-lights">—</span></div>
+  </div>
+  <button class="btn" id="add-bridge">Add Bridge</button>
+</header>
+<main>
+  <div class="col" id="bridges"></div>
+  <div class="col">
+    <div class="card" id="detail-card" hidden>
+      <div class="side-head"><div class="card-title" id="detail-title">Bulb</div><div class="spacer"></div>
+        <button class="btn small" id="flash">Flash</button></div>
+      <div class="detail"><div class="detail-sw" id="detail-sw"></div><div class="kv" id="detail"></div><div class="msg" id="detail-msg"></div></div>
+    </div>
+    <div class="card">
+      <div class="side-head"><div class="card-title">Lightkey Patch</div><div class="spacer"></div>
+        <button class="btn small" id="copy">Copy</button></div>
+      <table><thead><tr><th>Fix</th><th>Addr</th><th>Bulb</th></tr></thead><tbody id="patch"></tbody></table>
+    </div>
+    <div class="card">
+      <div class="side-head"><div class="card-title">Input</div></div>
+      <div class="kv edit-kv">
+        <div class="k">Universe</div><div class="v"><input class="field num-field" id="in-universe" type="number" min="0" max="63999"></div>
+        <div class="k">First address</div><div class="v"><input class="field num-field" id="in-address" type="number" min="1" max="512"></div>
+        <div class="row-end"><button class="btn small" id="in-apply" hidden>Apply</button></div>
+      </div>
+      <div class="kv" id="input"></div>
+    </div>
+  </div>
+</main>
+<div class="overlay" id="pair" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><div class="card-title">Add Bridge</div><div class="spacer"></div>
+      <button class="btn small" id="pair-close">Close</button></div>
+    <div class="sheet-body" id="pair-body"></div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let state = null, shape = "", dragging = null, failures = 0;
+
+async function post(path, body) {
+  await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Hue-Relay": "1" },
+    body: JSON.stringify(body) });
+  shape = ""; tick();
+}
+
+function overall(s) {
+  const live = s.bridges.length && s.bridges.every((b) => b.fps > 0);
+  const age = s.input.dmx_age;
+  const seen = Object.keys(s.input.universes);
+  if (!s.bridges.length) return ["bad", "No bridges"];
+  if (!live) return s.bridges.some((b) => b.fps > 0) ? ["warn", "Bridge down"] : ["warn", "Connecting"];
+  if (seen.length && !seen.includes(String(s.input.universe))) return ["warn", "Wrong universe"];
+  if (age === null || age > 5) return ["warn", "Waiting for Lightkey"];
+  const fps = Math.min(...s.bridges.map((b) => b.fps));
+  return ["ok", `Live · ${fps} fps`];
+}
+
+let selected = null;
+const SHORT = (p) => String(p || "").replace(/^Hue /, "");
+function typeLabel(l) {
+  const kinds = [...new Set((l.bulbs || []).map((b) => SHORT(b.product)).filter(Boolean))];
+  return kinds.join(" + ") || "—";
+}
+function gamutOf(l) { return [...new Set((l.bulbs || []).map((b) => b.gamut).filter(Boolean))].join("/"); }
+
+const PRESETS = [["safety", "Warm white"], ["powerfail", "Recover after power loss"], ["last_on_state", "Last state"]];
+let detailKey = "";
+
+async function edit(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Hue-Relay": "1" },
+    body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  $("detail-msg").textContent = res.ok ? "Saved" : (out.error || "Failed");
+  $("detail-msg").className = `msg ${res.ok ? "ok" : "bad"}`;
+  setTimeout(() => { const m = $("detail-msg"); if (m) m.textContent = ""; }, 2500);
+  shape = ""; detailKey = ""; tick();
+}
+
+function paintDetail(s) {
+  const card = $("detail-card");
+  const b = selected && s.bridges[selected.b];
+  const l = b && b.lights.find((x) => x.channel === selected.ch);
+  if (!l) { card.hidden = true; detailKey = ""; return; }
+  card.hidden = false;
+  const [r, g, bl] = l.rgb;
+  $("detail-sw").style.background = `rgb(${r},${g},${bl})`;
+  const key = JSON.stringify([selected, l.fixture, l.address, l.reachable, l.bulbs, b.rooms, b.name]);
+  if (key === detailKey || card.contains(document.activeElement) && document.activeElement.matches("input, select")) {
+    const dmx = $("detail-dmx"); if (dmx) dmx.textContent = `${r} ${g} ${bl}`;
+    return;
+  }
+  detailKey = key;
+  $("detail-title").textContent = `Fixture ${l.fixture}`;
+  const row = (k, v) => `<div class="k">${esc(k)}</div><div class="v">${v}</div>`;
+  let html = row("Address", esc(`U${s.input.universe} · ${l.address}–${l.address + 2}`))
+    + row("Hue channel", esc(l.channel)) + row("Bridge", esc(b.name || b.ip))
+    + `<div class="k">DMX</div><div class="v" id="detail-dmx">${r} ${g} ${bl}</div>`;
+  for (const x of l.bulbs || []) {
+    const rooms = (b.rooms || []).map((rm) => `<option value="${esc(rm.id)}"${rm.id === x.room_id ? " selected" : ""}>${esc(rm.name)}</option>`).join("");
+    const presets = PRESETS.map(([v, t]) => `<option value="${v}"${v === x.powerup_preset ? " selected" : ""}>${t}</option>`).join("")
+      + (x.powerup_preset && !PRESETS.some(([v]) => v === x.powerup_preset) ? `<option selected disabled>${esc(x.powerup || x.powerup_preset)}</option>` : "");
+    html += `<div class="divider"></div>`
+      + `<div class="k">Name</div><div class="v"><input class="field" maxlength="32" data-rename="${esc(x.device_id)}" value="${esc(x.name)}"></div>`
+      + `<div class="k">Room</div><div class="v"><select class="field" data-room="${esc(x.device_id)}">${x.room_id ? "" : "<option selected disabled>—</option>"}${rooms}</select></div>`
+      + `<div class="k">Power-on</div><div class="v"><select class="field" data-powerup="${esc(x.light_id)}">${presets}</select></div>`
+      + row("Product", esc(x.product || "—")) + row("Model", esc(x.model || "—"))
+      + row("Colour range", esc(x.gamut ? `Gamut ${x.gamut}` : "—"))
+      + row("Lowest dim", esc(x.min_dim != null ? `${x.min_dim} %` : "—"))
+      + row("Firmware", esc(x.firmware || "—"))
+      + row("Reachable", l.reachable === null ? "—" : x.reachable ? "Yes" : "No");
+  }
+  if (!(l.bulbs || []).length) html += row("Name", esc(lightName(l)));
+  html += `<div class="row-end"><button class="btn small" id="powerup-all">Apply power-on to all</button></div>`;
+  $("detail").innerHTML = html;
+
+  const bi = selected.b;
+  $("detail").querySelectorAll("[data-rename]").forEach((inp) => {
+    const save = () => { const v = inp.value.trim(); if (v && v !== inp.defaultValue) edit("/api/rename", { bridge: bi, device: inp.dataset.rename, name: v }); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { inp.value = inp.defaultValue; inp.blur(); } });
+    inp.addEventListener("blur", save);
+  });
+  $("detail").querySelectorAll("[data-room]").forEach((sel) =>
+    sel.addEventListener("change", () => { edit("/api/room", { bridge: bi, device: sel.dataset.room, room: sel.value }); sel.blur(); }));
+  $("detail").querySelectorAll("[data-powerup]").forEach((sel) =>
+    sel.addEventListener("change", () => { edit("/api/powerup", { bridge: bi, lights: [sel.dataset.powerup], preset: sel.value }); sel.blur(); }));
+  const all = $("powerup-all");
+  const first = $("detail").querySelector("[data-powerup]");
+  if (!first) all.remove();
+  else all.addEventListener("click", () => {
+    const ids = b.lights.flatMap((x) => (x.bulbs || []).map((y) => y.light_id)).filter(Boolean);
+    edit("/api/powerup", { bridge: bi, lights: ids, preset: first.value });
+  });
+}
+
+function lightName(l) { return l.names.length ? l.names.join(" + ") : `Channel ${l.channel}`; }
+
+function renderShape(s) {
+  const root = $("bridges");
+  if (!s.bridges.length) { root.innerHTML = `<div class="card empty"><div class="empty-title">No bridges</div><button class="btn primary" onclick="openPair()">Add Bridge</button></div>`; return; }
+  root.innerHTML = s.bridges.map((b) => {
+    const area = b.area || {};
+    const banner = b.error
+      ? `<div class="banner err">${esc(b.error)}</div>`
+      : !b.order_matches
+        ? `<div class="banner">Area changed in the Hue app<div class="spacer"></div><button class="btn small" data-use-area="${b.index}">Use area</button></div>`
+        : b.powerup_mixed
+          ? `<div class="banner">Power-on settings differ</div>`
+          : "";
+    const tiles = b.lights.map((l) => `
+      <div class="tile${l.reachable === false ? " off" : ""}" draggable="true" data-b="${b.index}" data-ch="${l.channel}">
+        <span class="num">${l.fixture}</span>
+        <div class="swatch"><div class="glow"></div></div>
+        <div class="tile-body">
+          <div class="tile-name">${esc(lightName(l))}</div>
+          <div class="type">${esc(typeLabel(l))}${gamutOf(l) ? `<span class="gamut">${gamutOf(l)}</span>` : ""}</div>
+          <div class="tile-sub">Addr ${l.address} · Ch ${l.channel}
+            <span class="dot ${l.reachable === false ? "bad" : l.reachable ? "ok" : ""}"></span></div>
+          <div class="rgb">—</div>
+        </div>
+      </div>`).join("");
+    const others = b.others.length ? `<div class="others"><div class="section-k">Not in area</div><div class="chips">${
+      b.others.map((o) => `<span class="chip" title="${esc([o.product, o.room].filter(Boolean).join(" · "))}"><span class="dot ${o.reachable ? "ok" : "bad"}"></span>${esc(o.name)}</span>`).join("")
+    }</div></div>` : "";
+    return `<section class="card" data-bridge="${b.index}">
+      <div class="card-head"><div class="card-title">${esc(b.name || "Bridge " + (b.index + 1))}</div>
+        <span class="ip">${esc(b.ip)}</span><div class="spacer"></div>
+        <span class="pill"><span class="dot" data-fps-dot></span><span data-fps>—</span></span>
+        <button class="btn small ghost" data-remove="${b.index}">Remove</button></div>
+      <div class="meta">
+        <div><div class="k">Area</div><div class="v">${esc(area.name || "—")}</div></div>
+        <div><div class="k">Area status</div><div class="v" data-area-status>${esc(area.status || "—")}</div></div>
+        <div><div class="k">Patch</div><div class="v">${b.lights.length ? `${b.lights[0].fixture}–${b.lights.at(-1).fixture}` : "—"}</div></div>
+        <div><div class="k">Zigbee</div><div class="v">${b.zigbee_channel ?? "—"}</div></div>
+        <div><div class="k">Model</div><div class="v">${esc(b.model || "—")}</div></div>
+        <div><div class="k">Firmware</div><div class="v">${esc(b.firmware || "—")}</div></div>
+      </div>
+      ${banner}
+      <div class="tiles">${tiles}</div>
+      ${others}
+    </section>`;
+  }).join("");
+
+  const all = s.bridges.flatMap((b) => b.lights);
+  $("patch").innerHTML = all.map((l) => `<tr${l.address + 2 > 512 ? ' class="over-limit"' : ""}>
+    <td class="m">${l.fixture}</td><td class="m">${l.address}</td>
+    <td><span class="sw" data-sw="${l.fixture}"></span>${esc(lightName(l))}</td></tr>`).join("");
+  bindTiles();
+}
+
+function shapeKey(s) {
+  return JSON.stringify(s.bridges.map((b) => [b.ip, b.name, b.error, b.order_matches, b.zigbee_channel, b.model,
+    b.area && b.area.name, b.powerup_mixed, b.firmware, b.lights.map((l) => [l.channel, l.names, l.reachable, typeLabel(l), gamutOf(l)]),
+    b.others.map((o) => [o.name, o.reachable])]));
+}
+
+function paint(s) {
+  const [cls, text] = overall(s);
+  $("status").innerHTML = `<span class="dot ${cls}"></span><span>${text}</span>`;
+  const proto = [s.input.sacn && "sACN", s.input.artnet && "Art-Net"].filter(Boolean).join(" + ");
+  $("s-input").textContent = `${proto} · U${s.input.universe}`;
+  const rate = s.input.universes[String(s.input.universe)];
+  $("s-rate").textContent = rate === undefined ? "—" : `${rate}/s`;
+  $("s-age").textContent = s.input.dmx_age === null ? "—" : `${s.input.dmx_age.toFixed(1)} s`;
+  $("s-lights").textContent = `${s.lights}`;
+
+  paintDetail(s);
+  const seen = Object.entries(s.input.universes);
+  $("input").innerHTML = [
+    ["Protocol", proto || "—"],
+    ["Channels used", `${s.channels_needed}`],
+    ...(seen.length ? seen.map(([u, r]) => [`Universe ${u}`, `${r}/s`]) : [["Receiving", "—"]]),
+  ].map(([k, v]) => `<div class="k">${k}</div><div class="v">${esc(v)}</div>`).join("");
+
+  for (const b of s.bridges) {
+    const card = document.querySelector(`[data-bridge="${b.index}"]`);
+    if (!card) continue;
+    card.querySelector("[data-fps]").textContent = b.fps > 0 ? `Streaming · ${b.fps} fps` : "Not streaming";
+    card.querySelector("[data-fps-dot]").className = `dot ${b.fps > 0 ? "ok" : "warn"}`;
+    const st = card.querySelector("[data-area-status]");
+    if (st) st.textContent = (b.area && b.area.status) || "—";
+    for (const l of b.lights) {
+      const tile = card.querySelector(`.tile[data-ch="${l.channel}"]`);
+      if (!tile) continue;
+      const [r, g, bl] = l.rgb;
+      const c = `rgb(${r},${g},${bl})`;
+      const lum = Math.max(r, g, bl);
+      tile.querySelector(".glow").style.backgroundColor = c;
+      tile.querySelector(".glow").style.boxShadow = lum ? `inset 0 0 30px rgba(255,255,255,${(lum / 255 * .25).toFixed(2)})` : "none";
+      tile.querySelector(".rgb").textContent = `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(bl).padStart(3)}`;
+      tile.classList.toggle("ident", l.identifying);
+      tile.classList.toggle("sel", !!selected && selected.b === b.index && selected.ch === l.channel);
+      const sw = document.querySelector(`[data-sw="${l.fixture}"]`);
+      if (sw) sw.style.background = c;
+    }
+  }
+}
+
+function bindTiles() {
+  document.querySelectorAll("[data-use-area]").forEach((btn) =>
+    btn.addEventListener("click", () => post("/api/use-area", { bridge: +btn.dataset.useArea })));
+  document.querySelectorAll(".tile").forEach((tile) => {
+    tile.addEventListener("click", () => {
+      selected = { b: +tile.dataset.b, ch: +tile.dataset.ch };
+      post("/api/identify", { bridge: selected.b, channel: selected.ch });
+    });
+    tile.addEventListener("dragstart", (e) => { dragging = tile; tile.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
+    tile.addEventListener("dragend", () => { tile.classList.remove("dragging"); dragging = null;
+      document.querySelectorAll(".tile.over").forEach((t) => t.classList.remove("over")); });
+    tile.addEventListener("dragover", (e) => {
+      if (!dragging || dragging === tile || dragging.dataset.b !== tile.dataset.b) return;
+      e.preventDefault(); tile.classList.add("over");
+    });
+    tile.addEventListener("dragleave", () => tile.classList.remove("over"));
+    tile.addEventListener("drop", (e) => {
+      e.preventDefault(); tile.classList.remove("over");
+      if (!dragging || dragging === tile) return;
+      const grid = tile.parentElement, tiles = [...grid.children];
+      const from = tiles.indexOf(dragging), to = tiles.indexOf(tile);
+      grid.insertBefore(dragging, from < to ? tile.nextSibling : tile);
+      const channels = [...grid.children].map((t) => +t.dataset.ch);
+      post("/api/order", { bridge: +tile.dataset.b, channels });
+    });
+  });
+}
+
+$("flash").addEventListener("click", () => selected && post("/api/identify", { bridge: selected.b, channel: selected.ch }));
+$("copy").addEventListener("click", async () => {
+  if (!state) return;
+  const rows = state.bridges.flatMap((b) => b.lights).map((l) =>
+    `${l.fixture}\tU${state.input.universe}\t${l.address}\t${lightName(l)}`);
+  await navigator.clipboard.writeText(["Fixture\tUniverse\tAddress\tBulb", ...rows].join("\n"));
+  $("copy").textContent = "Copied"; setTimeout(() => ($("copy").textContent = "Copy"), 1200);
+});
+
+async function tick() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    state = await res.json(); failures = 0;
+    const key = shapeKey(state);
+    if (key !== shape && !dragging) { shape = key; renderShape(state); }
+    paint(state);
+    paintInputFields(state);
+    paintPair();
+  } catch {
+    if (++failures > 3) $("status").innerHTML = `<span class="dot bad"></span><span>Relay not running</span>`;
+  }
+}
+// --- add / remove bridges, input settings ---
+
+const api = (path, body = {}) => fetch(path, { method: "POST",
+  headers: { "Content-Type": "application/json", "X-Hue-Relay": "1" }, body: JSON.stringify(body) })
+  .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Failed"); return j; });
+
+let pairUI = { open: false, view: "", found: null, area: null, deadline: 0, error: "" };
+
+function openPair() {
+  pairUI = { open: true, view: "", found: null, area: null, deadline: 0, error: "" };
+  $("pair").hidden = false;
+  api("/api/discover").then((j) => { pairUI.found = j.bridges; pairUI.view = ""; }).catch(() => { pairUI.found = []; pairUI.view = ""; });
+  paintPair();
+}
+function closePair() {
+  api("/api/pair-cancel").catch(() => {});
+  pairUI.open = false; $("pair").hidden = true;
+}
+async function pairWith(ip) {
+  pairUI.error = "";
+  pairUI.deadline = Date.now() + 45000;
+  try { await api("/api/pair", { ip }); }
+  catch (e) { pairUI.error = e.message; pairUI.view = ""; }
+}
+
+function paintPair() {
+  if (!pairUI.open) return;
+  const p = (state && state.pairing) || {};
+  const step = p.status || "find";
+  const body = $("pair-body");
+  if (step === "waiting") {
+    const left = Math.max(0, Math.ceil((pairUI.deadline - Date.now()) / 1000));
+    if (pairUI.view !== "waiting") {
+      pairUI.view = "waiting";
+      body.innerHTML = `<div class="big"><div class="line">Press the link button on ${esc(p.name || "the bridge")}</div>
+        <span class="ip">${esc(p.ip)}</span><div class="count" id="pair-count">${left}</div></div>`;
+    } else if ($("pair-count")) $("pair-count").textContent = left;
+    return;
+  }
+  const key = JSON.stringify([step, p.ip, p.areas, p.error, pairUI.found, pairUI.area, pairUI.error]);
+  if (pairUI.view === key) return;
+  if (body.contains(document.activeElement) && document.activeElement.matches("input")) return;
+  pairUI.view = key;
+
+  if (step === "paired") {
+    const areas = p.areas || [];
+    if (!pairUI.area && areas.length === 1) pairUI.area = areas[0].id;
+    body.innerHTML = `<div class="section-k">${esc(p.name || p.ip)} · Entertainment area</div>` + (areas.length
+      ? `<div class="list">${areas.map((a) => `<div class="list-row pick${a.id === pairUI.area ? " on" : ""}" data-area="${esc(a.id)}">
+          <span class="radio"></span><div><div class="name">${esc(a.name)}</div><div class="sub">${a.lights} lights</div></div></div>`).join("")}</div>`
+      : `<div class="list"><div class="list-row"><div class="name">No Entertainment areas</div><div class="spacer"></div>
+          <button class="btn small" id="pair-recheck">Check again</button></div></div>`)
+      + (pairUI.error ? `<div class="err-text">${esc(pairUI.error)}</div>` : "")
+      + `<div class="sheet-foot"><button class="btn primary" id="pair-add"${pairUI.area ? "" : " disabled"}>Add</button></div>`;
+    body.querySelectorAll("[data-area]").forEach((row) => row.addEventListener("click", () => { pairUI.area = row.dataset.area; paintPair(); }));
+    const re = $("pair-recheck"); if (re) re.addEventListener("click", () => api("/api/pair-areas").catch((e) => { pairUI.error = e.message; }));
+    $("pair-add").addEventListener("click", async () => {
+      try { await api("/api/add-bridge", { area: pairUI.area }); closePair(); shape = ""; }
+      catch (e) { pairUI.error = e.message; pairUI.view = ""; paintPair(); }
+    });
+    return;
+  }
+
+  const found = pairUI.found;
+  const list = found === null
+    ? `<div class="list"><div class="list-row"><span class="sub">Searching…</span></div></div>`
+    : found.length
+      ? `<div class="list">${found.map((f) => `<div class="list-row"><div><div class="name">${esc(f.name || "Hue Bridge")}</div>
+          <div class="sub">${esc(f.ip)}${f.model ? " · " + esc(f.model) : ""}</div></div><div class="spacer"></div>
+          ${f.paired ? `<span class="sub">Added</span>` : `<button class="btn small" data-pair="${esc(f.ip)}">Pair</button>`}</div>`).join("")}</div>`
+      : `<div class="list"><div class="list-row"><span class="sub">No bridges found</span></div></div>`;
+  const err = step === "error" ? p.error : pairUI.error;
+  body.innerHTML = `<div class="section-k">On this network</div>${list}
+    <div class="manual"><input class="field" id="pair-ip" placeholder="IP address" spellcheck="false">
+      <button class="btn" id="pair-manual">Pair</button></div>
+    ${err ? `<div class="err-text">${esc(err)}</div>` : ""}`;
+  body.querySelectorAll("[data-pair]").forEach((b) => b.addEventListener("click", () => pairWith(b.dataset.pair)));
+  const go = () => { const v = $("pair-ip").value.trim(); if (v) pairWith(v); };
+  $("pair-manual").addEventListener("click", go);
+  $("pair-ip").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+}
+
+$("add-bridge").addEventListener("click", openPair);
+$("pair-close").addEventListener("click", closePair);
+$("pair").addEventListener("click", (e) => { if (e.target === $("pair")) closePair(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pairUI.open) closePair(); });
+
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-remove]");
+  if (!btn || !state) return;
+  const b = state.bridges[+btn.dataset.remove];
+  if (!confirm(`Remove ${b.name || b.ip}? Its bulbs leave the Lightkey patch.`)) return;
+  await api("/api/remove-bridge", { bridge: b.index }).catch((err) => alert(err.message));
+  shape = "";
+});
+
+let inputShown = "";
+function paintInputFields(s) {
+  const u = $("in-universe"), a = $("in-address");
+  const key = `${s.input.universe}/${s.input.first_address}`;
+  if (key !== inputShown && document.activeElement !== u && document.activeElement !== a) {
+    u.value = s.input.universe; a.value = s.input.first_address; inputShown = key;
+  }
+  $("in-apply").hidden = `${u.value}/${a.value}` === key;
+}
+$("in-apply").addEventListener("click", () =>
+  api("/api/input", { universe: +$("in-universe").value, first_address: +$("in-address").value })
+    .then(() => { inputShown = ""; }).catch((e) => alert(e.message)));
+["in-universe", "in-address"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("in-apply").click(); }));
+
+setInterval(tick, 100);
+tick();
+</script>
+</body>
+</html>

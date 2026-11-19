@@ -17,11 +17,22 @@ DEFAULT_PATH = Path("hue-relay.toml")
 
 
 @dataclass
-class Config:
-    bridge_ip: str = ""
+class BridgeConfig:
+    """One bridge and the Entertainment area it streams. Its lights follow the previous bridge's in the patch."""
+    ip: str = ""
     app_key: str = ""
     client_key: str = ""
     area_id: str = ""
+    channels: list[int] = field(default_factory=lambda: list(range(10)))
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.ip and self.app_key and self.client_key and self.area_id)
+
+
+@dataclass
+class Config:
+    bridges: list[BridgeConfig] = field(default_factory=list)
     artnet: bool = True
     artnet_bind: str = "0.0.0.0"
     sacn: bool = False
@@ -29,29 +40,52 @@ class Config:
     fps: int = 50
     universe: int = 0
     first_address: int = 1
-    channels: list[int] = field(default_factory=lambda: list(range(20)))
     gamma: float = 1.0
     signal_timeout_s: float = 5.0
     on_signal_loss: str = "hold"
 
-    def mapping(self) -> Mapping:
-        return Mapping(self.universe, self.first_address, tuple(self.channels), self.gamma,
-                       self.signal_timeout_s, self.on_signal_loss)
+    @property
+    def light_count(self) -> int:
+        return sum(len(b.channels) for b in self.bridges)
+
+    def bridge(self, ip: str) -> BridgeConfig | None:
+        return next((b for b in self.bridges if b.ip == ip), None)
+
+    def mappings(self) -> list[Mapping]:
+        """One Mapping per bridge; bridge 2's first light is patched right after bridge 1's last."""
+        out, address = [], self.first_address
+        for b in self.bridges:
+            out.append(Mapping(self.universe, address, tuple(b.channels), self.gamma,
+                               self.signal_timeout_s, self.on_signal_loss))
+            address += 3 * len(b.channels)
+        return out
+
+    def required_addresses(self) -> int:
+        return self.first_address - 1 + 3 * self.light_count
 
 
 def load(path: Path) -> Config:
     with open(path, "rb") as f:
         raw = tomllib.load(f)
-    bridge, inp, out, mapping = (raw.get(k, {}) for k in ("bridge", "input", "output", "mapping"))
+    inp, out, mapping = (raw.get(k, {}) for k in ("input", "output", "mapping"))
+    if "bridges" in raw:
+        bridges = [BridgeConfig(ip=b.get("ip", ""), app_key=b.get("app_key", ""),
+                                client_key=b.get("client_key", ""), area_id=b.get("area_id", ""),
+                                channels=b.get("channels", list(range(10)))) for b in raw["bridges"]]
+    elif "bridge" in raw:  # single-bridge format from before [[bridges]]
+        old = raw["bridge"]
+        bridges = [BridgeConfig(ip=old.get("ip", ""), app_key=old.get("app_key", ""),
+                                client_key=old.get("client_key", ""), area_id=old.get("area_id", ""),
+                                channels=mapping.get("channels", list(range(20))))]
+    else:
+        bridges = []
     cfg = Config(
-        bridge_ip=bridge.get("ip", ""), app_key=bridge.get("app_key", ""),
-        client_key=bridge.get("client_key", ""), area_id=bridge.get("area_id", ""),
+        bridges=bridges,
         artnet=inp.get("artnet", True), artnet_bind=inp.get("artnet_bind", "0.0.0.0"),
         sacn=inp.get("sacn", False), sacn_universes=inp.get("sacn_universes", [1]),
         fps=out.get("fps", 50), gamma=out.get("gamma", 1.0),
         signal_timeout_s=out.get("signal_timeout_s", 5.0), on_signal_loss=out.get("on_signal_loss", "hold"),
         universe=mapping.get("universe", 0), first_address=mapping.get("first_address", 1),
-        channels=mapping.get("channels", list(range(20))),
     )
     if cfg.on_signal_loss not in ("hold", "blackout"):
         raise ValueError("output.on_signal_loss must be 'hold' or 'blackout'")
@@ -62,12 +96,6 @@ def load(path: Path) -> Config:
 
 def save(cfg: Config, path: Path) -> None:
     lines = [
-        "[bridge]",
-        f'ip = "{cfg.bridge_ip}"',
-        f'app_key = "{cfg.app_key}"',
-        f'client_key = "{cfg.client_key}"',
-        f'area_id = "{cfg.area_id}"',
-        "",
         "[input]",
         f"artnet = {str(cfg.artnet).lower()}",
         f'artnet_bind = "{cfg.artnet_bind}"',
@@ -83,10 +111,21 @@ def save(cfg: Config, path: Path) -> None:
         "[mapping]",
         f"universe = {cfg.universe}",
         f"first_address = {cfg.first_address}",
-        "# Hue channel for each light, in the order the lights are patched in Lightkey",
-        f"channels = {cfg.channels}",
         "",
+        "# Bridges in patch order: the first bridge's lights come first in Lightkey, then the next bridge's.",
+        "# channels = the Hue channel for each of that bridge's lights, in the order they are patched.",
     ]
+    for b in cfg.bridges:
+        lines += [
+            "",
+            "[[bridges]]",
+            f'ip = "{b.ip}"',
+            f'app_key = "{b.app_key}"',
+            f'client_key = "{b.client_key}"',
+            f'area_id = "{b.area_id}"',
+            f"channels = {b.channels}",
+        ]
+    lines.append("")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # holds the bridge keys
     with os.fdopen(fd, "w") as f:
         f.write("\n".join(lines))

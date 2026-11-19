@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Low-latency Art-Net/sACN to Philips Hue Entertainment relay, for driving Hue bulbs from Lightkey"
 requires-python = ">=3.10"
 dependencies = [
+    "certifi",
     "cryptography>=42",
     "tomli>=2; python_version < '3.11'",
 ]
@@ -20,6 +21,9 @@ hue-relay = "hue_relay.cli:main"
 
 [tool.setuptools]
 packages = ["hue_relay"]
+
+[tool.setuptools.package-data]
+hue_relay = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

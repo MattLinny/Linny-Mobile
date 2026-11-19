@@ -87,3 +87,52 @@ def test_mapping_no_signal_is_dark_then_holds_or_blackouts():
     blackout = Mapping(channels=(0,), signal_timeout_s=0.05, on_signal_loss="blackout")
     time.sleep(0.1)
     assert blackout.frame(store)[0] == (0, 0, 0)
+
+
+def test_old_single_bridge_config_still_loads(tmp_path):
+    from hue_relay import config
+    p = tmp_path / "old.toml"
+    p.write_text('[bridge]\nip = "1.2.3.4"\napp_key = "k"\nclient_key = "00"\narea_id = "a"\n'
+                 '[mapping]\nuniverse = 1\nchannels = [3, 1]\n')
+    cfg = config.load(p)
+    assert [(b.ip, b.channels) for b in cfg.bridges] == [("1.2.3.4", [3, 1])]
+    assert cfg.universe == 1
+
+
+def test_config_round_trips_two_bridges_and_offsets_the_patch(tmp_path):
+    from hue_relay import config
+    cfg = config.Config(first_address=4, bridges=[
+        config.BridgeConfig("1.1.1.1", "k1", "aa", "area1", list(range(10))),
+        config.BridgeConfig("2.2.2.2", "k2", "bb", "area2", [2, 0, 1]),
+    ])
+    p = tmp_path / "c.toml"
+    config.save(cfg, p)
+    back = config.load(p)
+    assert back.bridges == cfg.bridges
+    assert [m.first_address for m in back.mappings()] == [4, 34]
+    assert back.light_count == 13 and back.required_addresses() == 42
+
+
+def test_dashboard_snapshot_and_identify(tmp_path):
+    from hue_relay import config as cfgmod
+    from hue_relay.dashboard import Live
+    from hue_relay.dmx import DmxStore
+
+    cfg = cfgmod.Config(bridges=[cfgmod.BridgeConfig(ip="10.0.0.2", app_key="k", client_key="00" * 16,
+                                                     area_id="a", channels=[3, 1])], universe=1)
+    store = DmxStore()
+    store.update(1, bytes([10, 20, 30, 40, 50, 60]))
+    live = Live(cfg, tmp_path / "hue-relay.toml", store)
+    snap = live.snapshot()
+    lights = snap["bridges"][0]["lights"]
+    assert [(l["fixture"], l["address"], l["channel"], l["rgb"]) for l in lights] == [
+        (1, 1, 3, [10, 20, 30]), (2, 4, 1, [40, 50, 60])]
+    assert snap["input"]["universes"] == {} or "1" in snap["input"]["universes"]
+
+    live.identify(0, 1)
+    assert live.snapshot()["bridges"][0]["lights"][1]["identifying"]
+    assert live.frame(0)[1] in ((65535, 65535, 65535), (0, 0, 0))
+
+    live.set_order(0, [1, 3])
+    assert cfgmod.load(tmp_path / "hue-relay.toml").bridges[0].channels == [1, 3]
+    assert live.frame(0)[1][0] == round(65535 * 10 / 255) or live.snapshot()["bridges"][0]["lights"][0]["identifying"]

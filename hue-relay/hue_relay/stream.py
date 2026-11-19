@@ -51,7 +51,7 @@ class HueStreamer:
                     backoff = min(backoff * 2, 10.0)
         finally:
             try:
-                self.bridge.set_streaming(self.area_id, False)
+                self.bridge.set_streaming(self.area_id, False, timeout=2)  # quick: we're shutting down
             except (HueError, OSError):
                 pass
 

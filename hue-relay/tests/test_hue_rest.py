@@ -17,14 +17,14 @@ def test_pair_waits_for_link_button(fake):
     bridge.pair(wait_s=10)
     assert (bridge.app_key, bridge.client_key) == (APP_KEY, CLIENT_KEY)
     method, path, body = fake.requests[0]
-    assert (method, path, body["generate_clientkey"]) == ("POST", "/api", True)
+    assert (method, path, body["generateclientkey"]) == ("POST", "/api", True)
     assert len(fake.requests) == 2  # first attempt: button not pressed yet
 
 
 def test_pair_times_out_without_button(tmp_path):
     fake = FakeHue(tmp_path, button_presses_needed=10**6)
     try:
-        with pytest.raises(HueError, match="link button"):
+        with pytest.raises(HueError, match="(?i)link button"):
             HueBridge("127.0.0.1", port=fake.port).pair(wait_s=1.5)
     finally:
         fake.close()

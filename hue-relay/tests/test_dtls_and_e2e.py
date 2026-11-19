@@ -67,7 +67,7 @@ def test_wrong_psk_fails_cleanly():
 class StubBridge:
     ip, app_key, client_key = "127.0.0.1", IDENTITY.decode(), PSK.hex()
 
-    def set_streaming(self, area_id, active):
+    def set_streaming(self, area_id, active, timeout=10):
         pass
 
 
@@ -99,3 +99,45 @@ def test_artnet_to_hue_stream_end_to_end():
     assert last[:9] == b"HueStream" and last[16:52] == AREA.encode()
     channels = {last[52 + 7 * i]: struct.unpack(">HHH", last[53 + 7 * i:59 + 7 * i]) for i in range(3)}
     assert channels == {4: (65535, 0, 0), 2: (0, 65535, 0), 7: (0, 0, 65535)}
+
+
+def _last_frame(data: bytes, n_channels: int) -> dict[int, tuple[int, int, int]]:
+    size = 52 + 7 * n_channels
+    frames = [data[i:i + size] for i in range(0, len(data) - size + 1, size)]
+    assert frames, "bridge received no frames"
+    last = frames[-1]
+    assert last[:9] == b"HueStream"
+    return {last[52 + 7 * i]: struct.unpack(">HHH", last[53 + 7 * i:59 + 7 * i]) for i in range(n_channels)}
+
+
+def test_two_bridges_each_get_their_half_of_the_patch():
+    from hue_relay.config import BridgeConfig, Config
+
+    cfg = Config(universe=0, bridges=[BridgeConfig(ip="a", channels=[0, 1]), BridgeConfig(ip="b", channels=[0, 1])])
+    fakes = [FakeBridge(), FakeBridge()]
+    store = DmxStore()
+    artnet_port = free_udp_port()
+    receiver = start_artnet(store, "127.0.0.1", artnet_port)
+    stop = threading.Event()
+    streamers, threads = [], []
+    for fake, mapping in zip(fakes, cfg.mappings()):
+        s = HueStreamer(StubBridge(), AREA, lambda m=mapping: m.frame(store), fps=50, port=fake.port)
+        t = threading.Thread(target=s.run, args=(stop,))
+        t.start()
+        streamers.append(s)
+        threads.append(t)
+
+    lightkey = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # lights 1-2 go to bridge a, lights 3-4 to bridge b
+    dmx = bytes([255, 0, 0,  0, 255, 0,  0, 0, 255,  255, 255, 255])
+    deadline = time.monotonic() + 5
+    while min(s.frames_sent for s in streamers) < 10 and time.monotonic() < deadline:
+        lightkey.sendto(build_artnet(0, dmx), ("127.0.0.1", artnet_port))
+        time.sleep(0.02)
+    stop.set()
+    for t in threads:
+        t.join(timeout=5)
+    receiver.stop()
+
+    assert _last_frame(fakes[0].received(), 2) == {0: (65535, 0, 0), 1: (0, 65535, 0)}
+    assert _last_frame(fakes[1].received(), 2) == {0: (0, 0, 65535), 1: (65535, 65535, 65535)}

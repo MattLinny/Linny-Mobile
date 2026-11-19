@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import signal
 import sys
@@ -11,6 +12,7 @@ import time
 from pathlib import Path
 
 from . import config as cfgmod
+from . import dashboard
 from .dmx import DmxStore, start_artnet, start_sacn
 from .hue_rest import HueBridge, HueError, discover_bridges
 from .stream import MAX_CHANNELS, HueStreamer
@@ -25,10 +27,29 @@ def _stop_event() -> threading.Event:
     return stop
 
 
-def _bridge(cfg: cfgmod.Config) -> HueBridge:
-    if not (cfg.bridge_ip and cfg.app_key and cfg.client_key and cfg.area_id):
+def _bridges(cfg: cfgmod.Config) -> list[tuple[cfgmod.BridgeConfig, HueBridge]]:
+    if not cfg.bridges or not all(b.ready for b in cfg.bridges):
         sys.exit("Config is missing bridge details - run `hue-relay init` first.")
-    return HueBridge(cfg.bridge_ip, cfg.app_key, cfg.client_key)
+    return [(b, HueBridge(b.ip, b.app_key, b.client_key)) for b in cfg.bridges]
+
+
+def _stream_all(cfg: cfgmod.Config, frame_fns: list, stop: threading.Event) -> list[HueStreamer]:
+    """Start one streamer thread per bridge; returns the streamers (already running)."""
+    streamers = []
+    for bcfg, frame in zip(cfg.bridges, frame_fns):
+        bridge = HueBridge(bcfg.ip, bcfg.app_key, bcfg.client_key)
+        streamer = HueStreamer(bridge, bcfg.area_id, frame, cfg.fps)
+        threading.Thread(target=streamer.run, args=(stop,), daemon=False, name=f"stream-{bcfg.ip}").start()
+        streamers.append(streamer)
+    return streamers
+
+
+def _wait_streamers(stop: threading.Event) -> None:
+    while not stop.wait(0.5):
+        pass
+    for t in threading.enumerate():
+        if t.name.startswith("stream-"):
+            t.join(timeout=5)
 
 
 def _start_inputs(cfg: cfgmod.Config, store: DmxStore) -> list:
@@ -43,22 +64,34 @@ def _start_inputs(cfg: cfgmod.Config, store: DmxStore) -> list:
 
 
 def cmd_init(args) -> None:
-    ip = args.ip
+    saved = cfgmod.load(args.config) if args.config.exists() else cfgmod.Config()
+    ip = args.ip or next((b.ip for b in saved.bridges if not b.ready), None)
     if not ip:
         print("Looking for a bridge via discovery.meethue.com ...")
-        found = discover_bridges()
+        found = [f for f in discover_bridges() if not saved.bridge(f)]
         if not found:
-            sys.exit("No bridge found - pass --ip <bridge address>.")
+            sys.exit("No new bridge found - pass --ip <bridge address>.")
         ip = found[0]
-    bridge = HueBridge(ip)
-    input(f"Bridge at {ip}. Press the round link button on top of the bridge, then press Enter here... ")
-    bridge.pair()
-    print("Paired.")
+    entry = saved.bridge(ip)
+    if entry and entry.app_key and entry.client_key:
+        bridge = HueBridge(ip, entry.app_key, entry.client_key)
+        print(f"Already paired with {ip}; picking an Entertainment area.")
+    else:
+        bridge = HueBridge(ip)
+        input(f"Bridge at {ip}. Press the round link button on top of the bridge, then press Enter here... ")
+        bridge.pair()
+        if entry is None:
+            entry = cfgmod.BridgeConfig(ip=ip)
+            saved.bridges.append(entry)
+        entry.app_key, entry.client_key = bridge.app_key, bridge.client_key
+        cfgmod.save(saved, args.config)  # keep the keys even if no area exists yet
+        print("Paired.")
 
     areas = bridge.entertainment_areas()
     if not areas:
         sys.exit("No Entertainment areas on this bridge. Create one in the Hue app "
-                 "(Settings > Entertainment areas) containing your bulbs, then re-run init.")
+                 "(Settings > Entertainment areas) containing your bulbs, then re-run init "
+                 "(no button press needed).")
     for i, area in enumerate(areas):
         print(f"  [{i}] {area.name}  ({len(area.channels)} lights)")
     pick = 0 if len(areas) == 1 else int(input("Which area? "))
@@ -66,48 +99,75 @@ def cmd_init(args) -> None:
     if len(area.channels) > MAX_CHANNELS:
         print(f"Warning: area has {len(area.channels)} lights; only {MAX_CHANNELS} can be streamed.")
 
-    cfg = cfgmod.Config(bridge_ip=ip, app_key=bridge.app_key, client_key=bridge.client_key,
-                        area_id=area.id, channels=[c for c, _ in area.channels][:MAX_CHANNELS])
+    entry.area_id = area.id
+    entry.channels = [c for c, _ in area.channels][:MAX_CHANNELS]
+    cfgmod.save(saved, args.config)
+    n = saved.bridges.index(entry)
+    first = sum(len(b.channels) for b in saved.bridges[:n]) + 1
+    print(f"Saved {args.config}. Bridge {n + 1} of {len(saved.bridges)} drives lights "
+          f"{first}-{first + len(entry.channels) - 1} in the Lightkey patch.")
+
+
+def cmd_forget(args) -> None:
+    cfg = cfgmod.load(args.config)
+    if not cfg.bridge(args.ip):
+        sys.exit(f"No bridge {args.ip} in {args.config}.")
+    cfg.bridges = [b for b in cfg.bridges if b.ip != args.ip]
     cfgmod.save(cfg, args.config)
-    print(f"Saved {args.config}. Run `hue-relay areas` to see which bulb is which channel.")
+    print(f"Removed {args.ip}. {len(cfg.bridges)} bridge(s) left.")
 
 
 def cmd_areas(args) -> None:
     cfg = cfgmod.load(args.config)
-    for area in _bridge(cfg).entertainment_areas():
-        marker = "*" if area.id == cfg.area_id else " "
-        print(f"{marker} {area.name}  [{area.status}]  {area.id}")
-        for channel, name in area.channels:
-            print(f"      channel {channel:2d}  {name}")
+    first = 1
+    for bcfg, bridge in _bridges(cfg):
+        print(f"Bridge {bcfg.ip}  (lights {first}-{first + len(bcfg.channels) - 1} in the patch)")
+        first += len(bcfg.channels)
+        for area in bridge.entertainment_areas():
+            marker = "*" if area.id == bcfg.area_id else " "
+            print(f"  {marker} {area.name}  [{area.status}]  {area.id}")
+            for channel, name in area.channels:
+                print(f"        channel {channel:2d}  {name}")
 
 
 def cmd_monitor(args) -> None:
     """Show what Lightkey is sending, mapped onto the lights, without touching the bridge."""
     cfg = cfgmod.load(args.config)
-    store, mapping = DmxStore(), cfg.mapping()
+    store, mappings = DmxStore(), cfg.mappings()
     receivers, stop = _start_inputs(cfg, store), _stop_event()
-    print("Listening. Ctrl-C to quit. Each block is one light, in patch order.")
+    print("Listening. Ctrl-C to quit. Each block is one light, in patch order; | separates bridges.")
     last_seen: list[int] = []
     while not stop.wait(0.1):
         seen = store.universes_seen()
         if seen != last_seen:
             print(f"\nreceiving universe(s): {seen}   (mapping uses universe {cfg.universe})")
             last_seen = seen
-        blocks = "".join(f"\x1b[48;2;{r >> 8};{g >> 8};{b >> 8}m   \x1b[0m"
-                         for r, g, b in (mapping.frame(store)[c] for c in cfg.channels))
-        print("\r" + blocks, end="", flush=True)
+        groups = []
+        for m in mappings:
+            frame = m.frame(store)
+            groups.append("".join(f"\x1b[48;2;{r >> 8};{g >> 8};{b >> 8}m   \x1b[0m"
+                                  for r, g, b in (frame[c] for c in m.channels)))
+        print("\r" + "|".join(groups), end="", flush=True)
     for rx in receivers:
         rx.stop()
 
 
+RESTART_EXIT = 75  # the menu bar app restarts the relay straight away on this code
+
+
 def cmd_run(args) -> None:
+    if not args.config.exists() and args.dashboard_port:
+        # First run (e.g. a fresh install of the app): start empty; bridges are added from the dashboard.
+        args.config.parent.mkdir(parents=True, exist_ok=True)
+        cfgmod.save(cfgmod.Config(artnet=False, sacn=True, sacn_universes=[1], universe=1), args.config)
     cfg = cfgmod.load(args.config)
-    bridge = _bridge(cfg)
-    store, mapping = DmxStore(), cfg.mapping()
-    if mapping.required_addresses() > 512:
-        sys.exit(f"{len(cfg.channels)} lights from address {cfg.first_address} needs more than 512 channels.")
+    cfg.bridges = [b for b in cfg.bridges if b.ready]
+    if not cfg.bridges and not args.dashboard_port:
+        sys.exit("Config is missing bridge details - run `hue-relay init` first.")
+    store, mappings = DmxStore(), cfg.mappings()
+    if cfg.required_addresses() > 512:
+        sys.exit(f"{cfg.light_count} lights from address {cfg.first_address} needs more than 512 channels.")
     receivers, stop = _start_inputs(cfg, store), _stop_event()
-    streamer = HueStreamer(bridge, cfg.area_id, lambda: mapping.frame(store), cfg.fps)
 
     def report() -> None:
         while not stop.wait(5):
@@ -118,31 +178,60 @@ def cmd_run(args) -> None:
                 log.warning("receiving universe(s) %s but mapping uses universe %d", seen, cfg.universe)
     threading.Thread(target=report, daemon=True).start()
 
-    log.info("relaying DMX universe %d (%d lights) to Hue area %s", cfg.universe, len(cfg.channels), cfg.area_id)
-    streamer.run(stop)
+    log.info("relaying DMX universe %d (%d lights) to %d bridge(s)", cfg.universe, cfg.light_count, len(cfg.bridges))
+    live = dashboard.Live(cfg, args.config, store, stop)
+    streamers = _stream_all(cfg, [(lambda i=i: live.frame(i)) for i in range(len(mappings))], stop)
+    live.streamers = streamers
+    if args.dashboard_port:
+        threading.Thread(target=live.poll_bridges, args=(stop,), daemon=True).start()
+        dashboard.serve(live, args.dashboard_port, stop)
+    if args.status:
+        threading.Thread(target=_status_lines, args=(store, streamers, cfg, stop), daemon=True).start()
+    _wait_streamers(stop)
     for rx in receivers:
         rx.stop()
+    if live.restart_requested:
+        sys.exit(RESTART_EXIT)
+
+
+def _status_lines(store: DmxStore, streamers: list[HueStreamer], cfg: cfgmod.Config,
+                  stop: threading.Event) -> None:
+    """One JSON line per second on stdout, read by the menu bar app."""
+    last = [s.frames_sent for s in streamers]
+    while not stop.wait(1.0):
+        now = [s.frames_sent for s in streamers]
+        rates, last = [n - p for n, p in zip(now, last)], now
+        age = None if store.last_rx is None else round(time.monotonic() - store.last_rx, 1)
+        print("@status " + json.dumps({
+            "fps": min(rates, default=0), "dmx_age": age, "universes": store.universes_seen(),
+            "universe": cfg.universe, "lights": cfg.light_count,
+            "bridge": ", ".join(b.ip for b in cfg.bridges),
+            "bridges": [{"ip": b.ip, "fps": r} for b, r in zip(cfg.bridges, rates)],
+        }), flush=True)
 
 
 def cmd_test(args) -> None:
     """Drive the lights straight from the relay with a built-in pattern (no Lightkey needed)."""
     cfg = cfgmod.load(args.config)
-    channels, t0 = cfg.channels, time.monotonic()
+    _bridges(cfg)
+    total, t0 = cfg.light_count, time.monotonic()
 
-    def frame():
+    def color(i: int) -> tuple[int, int, int]:  # i = light number in patch order, across all bridges
         t = time.monotonic() - t0
         if args.pattern == "flash":
-            level = 65535 if int(t * args.hz * 2) % 2 == 0 else 0
-            return {c: (level, level, level) for c in channels}
+            return (65535,) * 3 if int(t * args.hz * 2) % 2 == 0 else (0, 0, 0)
         if args.pattern == "chase":
-            hot = int(t * args.hz) % len(channels)
-            return {c: ((65535,) * 3 if i == hot else (0, 0, 0)) for i, c in enumerate(channels)}
-        phase = int(t * args.hz) % 3  # colors: all lights switch red -> green -> blue together
-        color = [(65535, 0, 0), (0, 65535, 0), (0, 0, 65535)][phase]
-        return {c: color for c in channels}
+            return (65535,) * 3 if i == int(t * args.hz) % total else (0, 0, 0)
+        return [(65535, 0, 0), (0, 65535, 0), (0, 0, 65535)][int(t * args.hz) % 3]
 
-    print(f"Pattern '{args.pattern}' at {args.hz} Hz. Ctrl-C to stop.")
-    HueStreamer(_bridge(cfg), cfg.area_id, frame, cfg.fps).run(_stop_event())
+    frames, offset = [], 0
+    for b in cfg.bridges:
+        frames.append(lambda b=b, o=offset: {c: color(o + i) for i, c in enumerate(b.channels)})
+        offset += len(b.channels)
+    print(f"Pattern '{args.pattern}' at {args.hz} Hz on {total} light(s), {len(cfg.bridges)} bridge(s). Ctrl-C to stop.")
+    stop = _stop_event()
+    _stream_all(cfg, frames, stop)
+    _wait_streamers(stop)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -151,12 +240,19 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("init", help="pair with the bridge and write a config file")
+    p = sub.add_parser("init", help="pair with a bridge (new or existing) and pick its Entertainment area")
     p.add_argument("--ip", help="bridge address (default: look it up via discovery.meethue.com)")
     p.set_defaults(func=cmd_init)
+    p = sub.add_parser("forget", help="remove a bridge from the config")
+    p.add_argument("--ip", required=True)
+    p.set_defaults(func=cmd_forget)
     sub.add_parser("areas", help="list Entertainment areas and which bulb is on which channel").set_defaults(func=cmd_areas)
     sub.add_parser("monitor", help="show incoming DMX mapped to lights, without touching the bridge").set_defaults(func=cmd_monitor)
-    sub.add_parser("run", help="relay DMX from Lightkey to the bridge").set_defaults(func=cmd_run)
+    p = sub.add_parser("run", help="relay DMX from Lightkey to the bridge")
+    p.add_argument("--status", action="store_true", help="print a JSON status line every second")
+    p.add_argument("--dashboard-port", type=int, default=dashboard.DEFAULT_PORT,
+                   help="serve the dashboard on 127.0.0.1 at this port (0 = off)")
+    p.set_defaults(func=cmd_run)
     p = sub.add_parser("test", help="stream a test pattern to the lights")
     p.add_argument("pattern", choices=["flash", "chase", "colors"])
     p.add_argument("--hz", type=float, default=2.0)
