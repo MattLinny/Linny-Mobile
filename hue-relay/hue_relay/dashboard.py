@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config as cfgmod
+from . import lightkey
 from .dmx import DmxStore
 from .hue_rest import HueBridge, HueError, discover_bridges
 from .mapping import Mapping
@@ -17,6 +19,29 @@ from .mapping import Mapping
 log = logging.getLogger("hue_relay")
 
 DEFAULT_PORT = 4480
+
+
+def xy_to_rgb(x: float, y: float) -> list[int]:
+    """CIE xy (Hue's colour) to display sRGB at full brightness."""
+    if y <= 0:
+        return [255, 255, 255]
+    X, Y, Z = x / y, 1.0, (1 - x - y) / y
+    rgb = [X * 3.2406 - Y * 1.5372 - Z * 0.4986, -X * 0.9689 + Y * 1.8758 + Z * 0.0415,
+           X * 0.0557 - Y * 0.2040 + Z * 1.0570]
+    rgb = [max(0.0, c) for c in rgb]
+    peak = max(rgb) or 1.0
+    rgb = [c / peak for c in rgb]
+    rgb = [12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in rgb]
+    return [round(255 * min(1.0, c)) for c in rgb]
+
+
+def mirek_to_rgb(mirek: float) -> list[int]:
+    """Colour temperature to an approximate display colour."""
+    k = 1_000_000 / max(mirek, 1) / 100
+    r = 255 if k <= 66 else 329.7 * (k - 60) ** -0.1332
+    g = 99.47 * __import__("math").log(k) - 161.12 if k <= 66 else 288.12 * (k - 60) ** -0.0755
+    b = 255 if k >= 66 else (0 if k <= 19 else 138.52 * __import__("math").log(k - 10) - 305.04)
+    return [round(max(0, min(255, c))) for c in (r, g, b)]
 WEB = Path(__file__).parent / "web"
 IDENTIFY_S = 3.0
 
@@ -30,6 +55,10 @@ class Live:
         self.stop = stop or threading.Event()
         self.restart_requested = False
         self.pairing: dict = {}  # the bridge being added from the dashboard
+        self.lk_candidates: list[str] = []
+        self.lk_project: dict | None = None
+        self.lk_error: str | None = None
+        self._lk_loaded: tuple[str, float] | None = None
         self._pair_keys: dict[str, tuple[str, str]] = {}
         self.mappings: list[Mapping] = cfg.mappings()
         self.bridges = [HueBridge(b.ip, b.app_key, b.client_key) for b in cfg.bridges]
@@ -186,6 +215,53 @@ class Live:
 
     # --- bridge details (slow, polled) ---
 
+    # --- Lightkey project ---
+
+    def lightkey_path(self) -> str:
+        if self.cfg.lightkey_project:
+            return self.cfg.lightkey_project
+        for path in self.lk_candidates:  # nothing chosen yet: the newest project with a universe for us
+            try:
+                project = lightkey.read_project(path)
+            except Exception:  # noqa: BLE001 - a damaged or unusual file shouldn't stop the search
+                continue
+            if any(u["protocol"] == "sACN" and u["number"] == self.cfg.universe and u["fixtures"]
+                   for u in project["universes"]):
+                return path
+        return ""
+
+    def load_lightkey(self) -> None:
+        path = self.lightkey_path()
+        if not path:
+            self.lk_project, self.lk_error, self._lk_loaded = None, None, None
+            return
+        try:
+            mtime = os.path.getmtime(path)
+            if self._lk_loaded == (path, mtime):
+                return
+            self.lk_project, self.lk_error = lightkey.read_project(path), None
+            self._lk_loaded = (path, mtime)
+        except Exception as exc:  # noqa: BLE001 - shown on the dashboard instead
+            self.lk_project, self.lk_error, self._lk_loaded = None, f"Couldn't read project: {exc}", None
+
+    def choose_lightkey(self, path: str) -> None:
+        if path and (not path.endswith(".lightkeyproj") or not os.path.exists(path)):
+            raise ValueError("not a Lightkey project")
+        self.cfg.lightkey_project = path
+        cfgmod.save(self.cfg, self.cfg_path)
+        self._lk_loaded = None
+        self.load_lightkey()
+
+    def poll_lightkey(self, stop: threading.Event) -> None:
+        n = 0
+        while True:
+            if n % 20 == 0:  # look for new projects every minute
+                self.lk_candidates = lightkey.find_projects()
+            self.load_lightkey()  # re-read when the file is saved in Lightkey
+            n += 1
+            if stop.wait(3.0):
+                return
+
     def poll_bridges(self, stop: threading.Event) -> None:
         while True:
             for i, (bcfg, bridge) in enumerate(zip(self.cfg.bridges, self.bridges)):
@@ -250,7 +326,19 @@ class Live:
                 with self._lock:
                     flashing = self._identify.get((i, ch), 0) > now
                 m = members.get(str(ch), {})
-                lights.append({"fixture": fixture, "address": address, "channel": ch,
+                bulbs = m.get("bulbs", [])
+                streaming = bool(fps) and i < len(fps) and fps[i] > 0 and \
+                    any(b.get("mode") == "streaming" for b in bulbs)
+                if streaming or not bulbs:
+                    level = max(rgb)
+                    full = [round(c * 255 / level) for c in rgb] if level else [0, 0, 0]
+                    status = {"on": level > 0, "brightness": round(level / 2.55), "color": full,
+                              "source": "dmx" if streaming else "none"}
+                else:
+                    b0 = bulbs[0]
+                    status = {"on": bool(b0.get("on")), "brightness": round(b0.get("brightness") or 0),
+                              "color": b0.get("color") or [255, 214, 170], "source": "bridge"}
+                lights.append({"fixture": fixture, "address": address, "channel": ch, "status": status,
                                "names": m.get("names", []), "bulbs": m.get("bulbs", []),
                                "reachable": None if info.get("error") else m.get("reachable"),
                                "rgb": rgb, "identifying": flashing})
@@ -265,7 +353,19 @@ class Live:
                 "area_channels": area_channels,
                 "order_matches": area_channels is None or sorted(area_channels) == sorted(bcfg.channels),
             })
+        lk = None
+        if self.lk_project:
+            flat = [l for b in bridges for l in b["lights"]]
+            matched = lightkey.match(self.lk_project, cfg.universe, flat)
+            for l in flat:
+                l["lightkey"] = matched["lights"].get(l["fixture"])
+            lk = {"name": self.lk_project["name"], "path": self.lk_project["path"],
+                  "universe": matched["universe"], "unmatched": matched["unmatched"], "issues": matched["issues"]}
         return {
+            "lightkey": lk, "lightkey_error": self.lk_error,
+            "lightkey_choice": cfg.lightkey_project,
+            "lightkey_candidates": [{"path": p, "name": os.path.basename(p)[:-len(".lightkeyproj")],
+                                     "folder": os.path.basename(os.path.dirname(p))} for p in self.lk_candidates],
             "input": {"sacn": cfg.sacn, "artnet": cfg.artnet, "universe": cfg.universe,
                       "first_address": cfg.first_address, "dmx_age": age,
                       "universes": {str(u): r for u, r in sorted(self._universe_rates().items())}},
@@ -277,6 +377,14 @@ class Live:
 
 POWERUP = {"safety": "Warm white", "powerfail": "Recover after power loss", "last_on_state": "Last state",
            "custom": "Custom"}
+
+
+def _light_color(light: dict) -> list[int] | None:
+    ct = light.get("color_temperature", {})
+    if ct.get("mirek_valid") and ct.get("mirek"):
+        return mirek_to_rgb(ct["mirek"])
+    xy = light.get("color", {}).get("xy")
+    return xy_to_rgb(xy["x"], xy["y"]) if xy else None
 
 
 def _bridge_identity(ip: str) -> dict:
@@ -318,6 +426,8 @@ def _bridge_details(bridge: HueBridge, area_id: str) -> dict:
             "room": room_names.get(rooms.get(owner)), "room_id": rooms.get(owner),
             "device_id": owner, "light_id": light.get("id"),
             "reachable": reach.get(owner, False), "on": light.get("on", {}).get("on", False),
+            "brightness": light.get("dimming", {}).get("brightness"), "mode": light.get("mode"),
+            "color": _light_color(light),
         }
 
     in_area, channels = set(), {}
@@ -375,6 +485,9 @@ def serve(live: Live, port: int, stop: threading.Event) -> ThreadingHTTPServer |
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 if self.path == "/api/discover":
                     return self._json({"bridges": live.discover()})
+                if self.path == "/api/lightkey":
+                    live.choose_lightkey(str(body.get("path", "")))
+                    return self._json({"ok": True})
                 if self.path in ("/api/pair", "/api/pair-areas", "/api/add-bridge", "/api/pair-cancel", "/api/input"):
                     if self.path == "/api/pair":
                         live.start_pairing(str(body["ip"]))

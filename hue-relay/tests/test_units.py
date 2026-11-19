@@ -136,3 +136,33 @@ def test_dashboard_snapshot_and_identify(tmp_path):
     live.set_order(0, [1, 3])
     assert cfgmod.load(tmp_path / "hue-relay.toml").bridges[0].channels == [1, 3]
     assert live.frame(0)[1][0] == round(65535 * 10 / 255) or live.snapshot()["bridges"][0]["lights"][0]["identifying"]
+
+
+def test_lightkey_match_pairs_by_address_and_flags_problems():
+    from hue_relay import lightkey
+
+    fx = lambda name, addr, fp=3: {"name": name, "profile": "Hue Bulb", "address": addr, "footprint": fp,
+                                   "x": 0.0, "y": 0.0}
+    project = {"name": "Show", "path": "/x.lightkeyproj", "universes": [
+        {"label": "Stage", "protocol": "Art-Net", "number": 0, "index": 0, "device": "", "fixtures": [fx("S1", 1, 16)]},
+        {"label": "Hue", "protocol": "sACN", "number": 1, "index": 1, "device": "",
+         "fixtures": [fx("B1", 1), fx("B2", 4, 6), fx("B3", 7), fx("B4", 13)]},
+    ]}
+    lights = [{"fixture": 1, "address": 1}, {"fixture": 2, "address": 4}, {"fixture": 3, "address": 10}]
+    m = lightkey.match(project, 1, lights)
+    assert m["universe"]["label"] == "Hue"
+    assert {k: v["name"] for k, v in m["lights"].items()} == {1: "B1", 2: "B2"}
+    assert m["lights"][2]["note"] == "6 channels"
+    assert [f["name"] for f in m["unmatched"]] == ["B3", "B4"]
+    assert any("overlap" in i for i in m["issues"])  # B2 (4-9) runs into B3 at 7
+
+    other = lightkey.match(project, 5, lights)
+    assert any("relay listens on 5" in i for i in other["issues"])
+
+
+def test_hue_xy_to_rgb_primaries():
+    from hue_relay.dashboard import xy_to_rgb
+    r, g, b = xy_to_rgb(0.6915, 0.3083)
+    assert r == 255 and g < 60 and b < 60
+    r, g, b = xy_to_rgb(0.1532, 0.0475)
+    assert b == 255 and r < 120 and g < 60

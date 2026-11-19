@@ -82,27 +82,58 @@ main { display: grid; grid-template-columns: minmax(0,1fr) 300px; gap: 20px; pad
 .btn { font-family: -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; }
 .row-end { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 4px; }
 
-/* tiles */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; padding: 18px; }
-.tile { position: relative; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
-  cursor: pointer; user-select: none; transition: border-color .15s, transform .15s; }
+/* tiles: Hue-app style cards, tinted with the bulb's live colour */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; padding: 18px; }
+.tile { position: relative; overflow: hidden; border-radius: 16px; background: var(--panel-2); border: 1px solid var(--line);
+  cursor: pointer; user-select: none; color: #fff; padding: 12px 12px 11px; min-height: 148px;
+  display: flex; flex-direction: column; transition: border-color .15s, color .2s; }
+.tile-bg { position: absolute; inset: 0; opacity: 0; transition: opacity 120ms linear; }
+.tile > *:not(.tile-bg) { position: relative; }
 .tile:hover { border-color: var(--line-2); }
 .tile.dragging { opacity: .35; }
 .tile.over { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
-.tile.ident { border-color: #fff; box-shadow: 0 0 0 1px #fff, 0 0 22px rgba(255,255,255,.25); }
-.swatch { position: relative; height: 84px; margin: 6px 6px 0; border-radius: 8px; background: #000;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); overflow: hidden; }
-.swatch .glow { position: absolute; inset: 0; transition: background-color 60ms linear, box-shadow 60ms linear; }
-.tile.off .swatch::after { content: ""; position: absolute; inset: 0;
-  background: repeating-linear-gradient(135deg, rgba(255,90,80,.0) 0 7px, rgba(255,90,80,.16) 7px 9px); }
-.num { position: absolute; top: 12px; left: 12px; z-index: 1; min-width: 22px; height: 22px; padding: 0 6px;
-  border-radius: 11px; display: grid; place-items: center; font: 600 11.5px/1 var(--mono);
-  background: rgba(0,0,0,.55); backdrop-filter: blur(6px); color: #fff; }
-.tile-body { padding: 9px 11px 10px; }
-.tile-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile-sub { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--dim);
-  font: 11.5px/1.2 var(--mono); }
+.tile.ident { border-color: #fff; box-shadow: 0 0 0 2px #fff, 0 0 26px rgba(255,255,255,.35); }
+.tile.sel { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue); }
+.tile.dark-text { color: #111; }
+.tile.off-line .tile-bg { opacity: 0 !important; }
+.tile.off-line::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(135deg, transparent 0 9px, rgba(255,90,80,.10) 9px 11px); }
+.tile-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.bulb-ic { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,255,255,.12); }
+.dark-text .bulb-ic { background: rgba(0,0,0,.12); }
+.bulb-ic svg { width: 18px; height: 18px; fill: currentColor; opacity: .55; }
+.tile.lit .bulb-ic svg { opacity: 1; }
+.num { min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center;
+  font: 600 11px/1 var(--mono); background: rgba(0,0,0,.35); color: #fff; }
+.tile-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lk-name { margin-top: 2px; font-size: 11.5px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lk-name.missing { color: var(--amber); opacity: 1; }
+.dark-text .lk-name.missing { color: #8a4b00; }
+.state { margin-top: auto; padding-top: 8px; font-size: 12px; font-weight: 500; opacity: .9; }
+.bar { height: 4px; margin-top: 6px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; }
+.dark-text .bar { background: rgba(0,0,0,.15); }
+.bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: currentColor; transition: width 120ms linear; }
+.tile-sub { display: flex; align-items: center; gap: 6px; margin-top: 7px; opacity: .65;
+  font: 11px/1.2 var(--mono); }
 .tile-sub .dot { width: 6px; height: 6px; margin-left: auto; }
+.tile-sub .dot.ok { box-shadow: none; }
+
+/* stage plan from Lightkey */
+.stage { position: relative; margin: 0 18px 18px; border-radius: 12px; background:
+  radial-gradient(ellipse at 50% 0%, rgba(255,255,255,.04), transparent 70%), #08090a;
+  border: 1px solid var(--line); overflow: hidden; }
+.stage svg { display: block; width: 100%; height: auto; }
+.stage .lamp { cursor: pointer; }
+.stage .halo { filter: blur(7px); }
+.stage text { font: 600 10px var(--mono); fill: var(--dim); text-anchor: middle; }
+.stage .ghost circle { fill: none; stroke: var(--faint); stroke-dasharray: 2 2; }
+
+/* lightkey card */
+.lk-head { display: grid; grid-template-columns: 1fr; gap: 8px; padding: 0 16px 12px; }
+.lk-head select.field { max-width: none; text-align: left; text-align-last: left; }
+.issue { color: var(--amber); font-size: 12px; padding: 0 16px 6px; }
+.chips.pad { padding: 0 16px 16px; }
 .tile.sel { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .type { margin-top: 3px; color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gamut { display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 4px; border-radius: 4px; text-align: center;
@@ -117,7 +148,7 @@ select.field { text-align-last: right; cursor: pointer; }
 .field:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(76,157,255,.25); }
 .msg { min-height: 16px; margin-top: 10px; font-size: 12px; text-align: right; }
 .msg.ok { color: var(--green); } .msg.bad { color: var(--red); }
-.rgb { margin-top: 2px; color: var(--faint); font: 11px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.rgb-unused { margin-top: 2px; color: var(--faint); font: 11px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 
 .others { padding: 0 18px 18px; }
 .section-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint);
@@ -134,9 +165,14 @@ table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint);
   font-weight: 600; padding: 6px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
   background: var(--panel-2); }
-td { padding: 6px 16px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+td { padding: 6px 16px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:first-child, td:first-child { padding-right: 6px; }
+td:last-child { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+th, td { padding-left: 12px; padding-right: 8px; }
+th:first-child, td:first-child { padding-left: 16px; }
 tr:last-child td { border-bottom: 0; }
 td.m { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+td.warn-t { color: var(--amber); }
 td .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 8px;
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
 tr.over-limit td { color: var(--red); }
@@ -194,7 +230,13 @@ tr.over-limit td { color: var(--red); }
   <button class="btn" id="add-bridge">Add Bridge</button>
 </header>
 <main>
-  <div class="col" id="bridges"></div>
+  <div class="col">
+    <section class="card" id="stage-card" hidden>
+      <div class="card-head"><div class="card-title">Stage</div><div class="spacer"></div><span class="ip" id="stage-src"></span></div>
+      <div class="stage" id="stage"></div>
+    </section>
+    <div class="col" id="bridges"></div>
+  </div>
   <div class="col">
     <div class="card" id="detail-card" hidden>
       <div class="side-head"><div class="card-title" id="detail-title">Bulb</div><div class="spacer"></div>
@@ -202,9 +244,16 @@ tr.over-limit td { color: var(--red); }
       <div class="detail"><div class="detail-sw" id="detail-sw"></div><div class="kv" id="detail"></div><div class="msg" id="detail-msg"></div></div>
     </div>
     <div class="card">
-      <div class="side-head"><div class="card-title">Lightkey Patch</div><div class="spacer"></div>
+      <div class="side-head"><div class="card-title">Lightkey</div></div>
+      <div class="lk-head"><select class="field" id="lk-select"></select></div>
+      <div class="kv" id="lk-info"></div>
+      <div id="lk-issues"></div>
+      <div id="lk-unmatched"></div>
+    </div>
+    <div class="card">
+      <div class="side-head"><div class="card-title">Patch</div><div class="spacer"></div>
         <button class="btn small" id="copy">Copy</button></div>
-      <table><thead><tr><th>Fix</th><th>Addr</th><th>Bulb</th></tr></thead><tbody id="patch"></tbody></table>
+      <table><thead><tr><th>Fix</th><th>Addr</th><th id="patch-lk-h" hidden>Lightkey</th><th>Bulb</th></tr></thead><tbody id="patch"></tbody></table>
     </div>
     <div class="card">
       <div class="side-head"><div class="card-title">Input</div></div>
@@ -248,6 +297,108 @@ function overall(s) {
 }
 
 let selected = null;
+const BULB = `<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-1Z"/></svg>`;
+
+function lkLine(l) {
+  if (!state || !state.lightkey) return "";
+  return l.lightkey
+    ? `<div class="lk-name">${esc(l.lightkey.name)} · ${esc(l.lightkey.profile || "")}${l.lightkey.note ? " · " + esc(l.lightkey.note) : ""}</div>`
+    : `<div class="lk-name missing">Not in Lightkey</div>`;
+}
+
+function paintTile(tile, l) {
+  const st = l.status || { on: false, brightness: 0, color: [0, 0, 0] };
+  const [r, g, b] = st.color || [0, 0, 0];
+  const on = st.on && l.reachable !== false;
+  const k = on ? Math.max(.18, (st.brightness || 0) / 100) : 0;
+  const bg = tile.querySelector(".tile-bg");
+  bg.style.background = `linear-gradient(135deg, rgb(${r},${g},${b}) 0%, rgba(${r},${g},${b},.72) 55%, rgba(${Math.round(r * .5)},${Math.round(g * .5)},${Math.round(b * .5)},.6) 100%)`;
+  bg.style.opacity = on ? (0.35 + 0.65 * k).toFixed(2) : 0;
+  const lumi = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 * (on ? 0.35 + 0.65 * k : 0);
+  tile.classList.toggle("dark-text", lumi > 0.55);
+  tile.classList.toggle("lit", on);
+  const text = l.reachable === false ? "Unreachable" : on ? `On · ${st.brightness}%` : "Off";
+  const sEl = tile.querySelector(".state");
+  if (sEl.textContent !== text) sEl.textContent = text;
+  tile.querySelector(".bar i").style.width = `${on ? st.brightness : 0}%`;
+}
+
+let stageKey = "";
+function renderStage(s) {
+  const card = $("stage-card");
+  const lk = s.lightkey;
+  const lights = s.bridges.flatMap((b) => b.lights.map((l) => ({ ...l, b: b.index })));
+  const placed = lights.filter((l) => l.lightkey && l.lightkey.x != null);
+  const ghosts = lk ? lk.unmatched.filter((f) => f.x != null) : [];
+  if (!placed.length) { card.hidden = true; stageKey = ""; return; }
+  card.hidden = false;
+  $("stage-src").textContent = lk.name;
+  const pts = [...placed.map((l) => l.lightkey), ...ghosts];
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  // Keep lamps and labels a fixed size: scale Lightkey's stage coordinates into a 900-wide drawing.
+  const W = 900, pad = 40;
+  const k = Math.min((W - 2 * pad) / Math.max(maxX - minX, 1), (380 - 2 * pad - 14) / Math.max(maxY - minY, 1), 8);
+  const H = Math.max((maxY - minY) * k + 2 * pad + 14, 150);
+  const ox = (W - (maxX - minX) * k) / 2, oy = (H - (maxY - minY) * k) / 2 - 7;
+  const X = (x) => (ox + (x - minX) * k).toFixed(1), Y = (y) => (oy + (y - minY) * k).toFixed(1);
+  const key = JSON.stringify([placed.map((l) => [l.b, l.channel, l.lightkey.x, l.lightkey.y, l.lightkey.name]), ghosts]);
+  if (key === stageKey) return;
+  stageKey = key;
+  $("stage").innerHTML = `<svg viewBox="0 0 ${W} ${H.toFixed(0)}" preserveAspectRatio="xMidYMid meet" style="max-height:360px">
+    ${ghosts.map((f) => `<g class="ghost"><circle cx="${X(f.x)}" cy="${Y(f.y)}" r="7"/><text x="${X(f.x)}" y="${+Y(f.y) + 20}">${esc(f.name)}</text></g>`).join("")}
+    ${placed.map((l) => `<g class="lamp" data-b="${l.b}" data-ch="${l.channel}">
+      <circle class="halo" cx="${X(l.lightkey.x)}" cy="${Y(l.lightkey.y)}" r="18" opacity="0"/>
+      <circle class="core" cx="${X(l.lightkey.x)}" cy="${Y(l.lightkey.y)}" r="8" stroke="rgba(255,255,255,.25)" stroke-width="1"/>
+      <text x="${X(l.lightkey.x)}" y="${+Y(l.lightkey.y) + 22}">${esc(l.lightkey.name)}</text></g>`).join("")}
+  </svg>`;
+  $("stage").querySelectorAll(".lamp").forEach((g) => g.addEventListener("click", () => {
+    selected = { b: +g.dataset.b, ch: +g.dataset.ch };
+    post("/api/identify", { bridge: selected.b, channel: selected.ch });
+  }));
+}
+
+function paintStage(s) {
+  for (const b of s.bridges) for (const l of b.lights) {
+    const g = document.querySelector(`#stage .lamp[data-b="${b.index}"][data-ch="${l.channel}"]`);
+    if (!g) continue;
+    const st = l.status || {};
+    const on = st.on && l.reachable !== false;
+    const [r, gg, bl] = st.color || [0, 0, 0];
+    const k = on ? Math.max(.2, (st.brightness || 0) / 100) : 0;
+    const halo = g.querySelector(".halo"), core = g.querySelector(".core");
+    halo.setAttribute("opacity", (k * .75).toFixed(2));
+    halo.setAttribute("fill", on ? `rgb(${r},${gg},${bl})` : "none");
+    core.setAttribute("fill", on ? `rgb(${r},${gg},${bl})` : "#1b1e22");
+    core.setAttribute("stroke", selected && selected.b === b.index && selected.ch === l.channel ? "#4c9dff" : l.reachable === false ? "#ff5a50" : "rgba(255,255,255,.25)");
+    core.setAttribute("stroke-width", selected && selected.b === b.index && selected.ch === l.channel ? 2 : 1);
+  }
+}
+
+let lkKey = "";
+function paintLightkey(s) {
+  const lk = s.lightkey;
+  const key = JSON.stringify([s.lightkey_candidates, s.lightkey_choice, lk && lk.path, lk && lk.universe, lk && lk.issues,
+    lk && lk.unmatched.map((f) => f.name), s.lightkey_error]);
+  if (key === lkKey || document.activeElement === $("lk-select")) return;
+  lkKey = key;
+  const cands = s.lightkey_candidates || [];
+  const current = lk ? lk.path : "";
+  $("lk-select").innerHTML = `<option value="">${cands.length ? "Automatic" : "No projects found"}</option>` + cands.map((c) =>
+    `<option value="${esc(c.path)}"${c.path === s.lightkey_choice ? " selected" : ""}>${esc(c.name)} — ${esc(c.folder)}</option>`).join("");
+  const matched = lk ? s.bridges.flatMap((b) => b.lights).filter((l) => l.lightkey).length : 0;
+  const total = lk && lk.universe ? matched + lk.unmatched.length : 0;
+  $("lk-info").innerHTML = lk ? [
+    ["Project", lk.name],
+    ["Universe", lk.universe ? `${lk.universe.label || "Universe " + lk.universe.index} · ${lk.universe.protocol} ${lk.universe.number}` : "—"],
+    ["Matched", lk.universe ? `${matched} of ${total} fixtures` : "—"],
+  ].map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("") : "";
+  $("lk-issues").innerHTML = [s.lightkey_error, ...(lk ? lk.issues : [])].filter(Boolean).map((t) => `<div class="issue">${esc(t)}</div>`).join("");
+  $("lk-unmatched").innerHTML = lk && lk.unmatched.length
+    ? `<div class="section-k" style="padding:0 16px">No bulb</div><div class="chips pad">${lk.unmatched.map((f) =>
+        `<span class="chip">${esc(f.name)}<span class="sub" style="font-family:var(--mono)">${f.address}</span></span>`).join("")}</div>` : "";
+}
+$("lk-select").addEventListener("change", (e) => { api("/api/lightkey", { path: e.target.value }).catch((err) => alert(err.message)); lkKey = ""; e.target.blur(); });
 const SHORT = (p) => String(p || "").replace(/^Hue /, "");
 function typeLabel(l) {
   const kinds = [...new Set((l.bulbs || []).map((b) => SHORT(b.product)).filter(Boolean))];
@@ -275,10 +426,10 @@ function paintDetail(s) {
   if (!l) { card.hidden = true; detailKey = ""; return; }
   card.hidden = false;
   const [r, g, bl] = l.rgb;
-  $("detail-sw").style.background = `rgb(${r},${g},${bl})`;
-  const key = JSON.stringify([selected, l.fixture, l.address, l.reachable, l.bulbs, b.rooms, b.name]);
+  const key = JSON.stringify([selected, l.fixture, l.address, l.reachable, (l.bulbs || []).map((x) => [x.name, x.room_id, x.powerup_preset, x.firmware]), b.rooms, b.name, l.lightkey && l.lightkey.name, !!s.lightkey]);
   if (key === detailKey || card.contains(document.activeElement) && document.activeElement.matches("input, select")) {
     const dmx = $("detail-dmx"); if (dmx) dmx.textContent = `${r} ${g} ${bl}`;
+    paintDetailStatus(l);
     return;
   }
   detailKey = key;
@@ -286,6 +437,8 @@ function paintDetail(s) {
   const row = (k, v) => `<div class="k">${esc(k)}</div><div class="v">${v}</div>`;
   let html = row("Address", esc(`U${s.input.universe} · ${l.address}–${l.address + 2}`))
     + row("Hue channel", esc(l.channel)) + row("Bridge", esc(b.name || b.ip))
+    + (s.lightkey ? row("Lightkey", esc(l.lightkey ? `${l.lightkey.name} · ${l.lightkey.profile}` : "Not patched")) : "")
+    + `<div class="k">Status</div><div class="v" id="detail-status">—</div>`
     + `<div class="k">DMX</div><div class="v" id="detail-dmx">${r} ${g} ${bl}</div>`;
   for (const x of l.bulbs || []) {
     const rooms = (b.rooms || []).map((rm) => `<option value="${esc(rm.id)}"${rm.id === x.room_id ? " selected" : ""}>${esc(rm.name)}</option>`).join("");
@@ -304,6 +457,7 @@ function paintDetail(s) {
   if (!(l.bulbs || []).length) html += row("Name", esc(lightName(l)));
   html += `<div class="row-end"><button class="btn small" id="powerup-all">Apply power-on to all</button></div>`;
   $("detail").innerHTML = html;
+  paintDetailStatus(l);
 
   const bi = selected.b;
   $("detail").querySelectorAll("[data-rename]").forEach((inp) => {
@@ -324,6 +478,15 @@ function paintDetail(s) {
   });
 }
 
+function paintDetailStatus(l) {
+  const el = $("detail-status"); if (!el) return;
+  const st = l.status || {};
+  const src = st.source === "dmx" ? "Lightkey" : st.source === "bridge" ? "Hue" : "";
+  el.textContent = l.reachable === false ? "Unreachable" : st.on ? `On · ${st.brightness}%${src ? " · " + src : ""}` : "Off";
+  const sw = $("detail-sw"), [r, g, b] = st.color || [0, 0, 0];
+  if (sw) sw.style.background = st.on ? `rgb(${r},${g},${b})` : "#000";
+}
+
 function lightName(l) { return l.names.length ? l.names.join(" + ") : `Channel ${l.channel}`; }
 
 function renderShape(s) {
@@ -339,16 +502,15 @@ function renderShape(s) {
           ? `<div class="banner">Power-on settings differ</div>`
           : "";
     const tiles = b.lights.map((l) => `
-      <div class="tile${l.reachable === false ? " off" : ""}" draggable="true" data-b="${b.index}" data-ch="${l.channel}">
-        <span class="num">${l.fixture}</span>
-        <div class="swatch"><div class="glow"></div></div>
-        <div class="tile-body">
-          <div class="tile-name">${esc(lightName(l))}</div>
-          <div class="type">${esc(typeLabel(l))}${gamutOf(l) ? `<span class="gamut">${gamutOf(l)}</span>` : ""}</div>
-          <div class="tile-sub">Addr ${l.address} · Ch ${l.channel}
-            <span class="dot ${l.reachable === false ? "bad" : l.reachable ? "ok" : ""}"></span></div>
-          <div class="rgb">—</div>
-        </div>
+      <div class="tile${l.reachable === false ? " off-line" : ""}" draggable="true" data-b="${b.index}" data-ch="${l.channel}">
+        <div class="tile-bg"></div>
+        <div class="tile-top"><span class="bulb-ic">${BULB}</span><span class="num">${l.fixture}</span></div>
+        <div class="tile-name">${esc(lightName(l))}</div>
+        ${lkLine(l)}
+        <div class="state">—</div>
+        <div class="bar"><i></i></div>
+        <div class="tile-sub">Addr ${l.address} · Ch ${l.channel}${gamutOf(l) ? ` · ${gamutOf(l)}` : ""}
+          <span class="dot ${l.reachable === false ? "bad" : l.reachable ? "ok" : ""}"></span></div>
       </div>`).join("");
     const others = b.others.length ? `<div class="others"><div class="section-k">Not in area</div><div class="chips">${
       b.others.map((o) => `<span class="chip" title="${esc([o.product, o.room].filter(Boolean).join(" · "))}"><span class="dot ${o.reachable ? "ok" : "bad"}"></span>${esc(o.name)}</span>`).join("")
@@ -373,15 +535,20 @@ function renderShape(s) {
   }).join("");
 
   const all = s.bridges.flatMap((b) => b.lights);
+  const hasLk = !!s.lightkey;
+  $("patch-lk-h").hidden = !hasLk;
   $("patch").innerHTML = all.map((l) => `<tr${l.address + 2 > 512 ? ' class="over-limit"' : ""}>
     <td class="m">${l.fixture}</td><td class="m">${l.address}</td>
+    ${hasLk ? `<td class="${l.lightkey ? "m" : "m warn-t"}">${esc(l.lightkey ? l.lightkey.name : "—")}</td>` : ""}
     <td><span class="sw" data-sw="${l.fixture}"></span>${esc(lightName(l))}</td></tr>`).join("");
+  renderStage(s);
   bindTiles();
 }
 
 function shapeKey(s) {
   return JSON.stringify(s.bridges.map((b) => [b.ip, b.name, b.error, b.order_matches, b.zigbee_channel, b.model,
-    b.area && b.area.name, b.powerup_mixed, b.firmware, b.lights.map((l) => [l.channel, l.names, l.reachable, typeLabel(l), gamutOf(l)]),
+    b.area && b.area.name, b.powerup_mixed, b.firmware, b.lights.map((l) => [l.channel, l.names, l.reachable, typeLabel(l), gamutOf(l),
+    l.lightkey && [l.lightkey.name, l.lightkey.profile, l.lightkey.note]]), !!state && !!state.lightkey,
     b.others.map((o) => [o.name, o.reachable])]));
 }
 
@@ -413,12 +580,9 @@ function paint(s) {
     for (const l of b.lights) {
       const tile = card.querySelector(`.tile[data-ch="${l.channel}"]`);
       if (!tile) continue;
+      paintTile(tile, l);
       const [r, g, bl] = l.rgb;
       const c = `rgb(${r},${g},${bl})`;
-      const lum = Math.max(r, g, bl);
-      tile.querySelector(".glow").style.backgroundColor = c;
-      tile.querySelector(".glow").style.boxShadow = lum ? `inset 0 0 30px rgba(255,255,255,${(lum / 255 * .25).toFixed(2)})` : "none";
-      tile.querySelector(".rgb").textContent = `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(bl).padStart(3)}`;
       tile.classList.toggle("ident", l.identifying);
       tile.classList.toggle("sel", !!selected && selected.b === b.index && selected.ch === l.channel);
       const sw = document.querySelector(`[data-sw="${l.fixture}"]`);
@@ -471,6 +635,8 @@ async function tick() {
     const key = shapeKey(state);
     if (key !== shape && !dragging) { shape = key; renderShape(state); }
     paint(state);
+    paintStage(state);
+    paintLightkey(state);
     paintInputFields(state);
     paintPair();
   } catch {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +44,7 @@ class Config:
     gamma: float = 1.0
     signal_timeout_s: float = 5.0
     on_signal_loss: str = "hold"
+    lightkey_project: str = ""  # path of the Lightkey project whose patch the dashboard compares against
 
     @property
     def light_count(self) -> int:
@@ -86,6 +88,7 @@ def load(path: Path) -> Config:
         fps=out.get("fps", 50), gamma=out.get("gamma", 1.0),
         signal_timeout_s=out.get("signal_timeout_s", 5.0), on_signal_loss=out.get("on_signal_loss", "hold"),
         universe=mapping.get("universe", 0), first_address=mapping.get("first_address", 1),
+        lightkey_project=raw.get("lightkey", {}).get("project", ""),
     )
     if cfg.on_signal_loss not in ("hold", "blackout"):
         raise ValueError("output.on_signal_loss must be 'hold' or 'blackout'")
@@ -111,6 +114,9 @@ def save(cfg: Config, path: Path) -> None:
         "[mapping]",
         f"universe = {cfg.universe}",
         f"first_address = {cfg.first_address}",
+        "",
+        "[lightkey]",
+        f"project = {json.dumps(cfg.lightkey_project)}",
         "",
         "# Bridges in patch order: the first bridge's lights come first in Lightkey, then the next bridge's.",
         "# channels = the Hue channel for each of that bridge's lights, in the order they are patched.",

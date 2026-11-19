@@ -184,6 +184,7 @@ def cmd_run(args) -> None:
     live.streamers = streamers
     if args.dashboard_port:
         threading.Thread(target=live.poll_bridges, args=(stop,), daemon=True).start()
+        threading.Thread(target=live.poll_lightkey, args=(stop,), daemon=True).start()
         dashboard.serve(live, args.dashboard_port, stop)
     if args.status:
         threading.Thread(target=_status_lines, args=(store, streamers, cfg, stop), daemon=True).start()
