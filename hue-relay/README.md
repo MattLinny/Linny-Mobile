@@ -56,15 +56,18 @@ inactive). Both bridges are fed from the same DMX frame, so the two halves chang
 
 ## Dashboard
 
-`hue-relay run` serves a dashboard at http://127.0.0.1:4480 (menu bar: **Open Dashboard**, ⌘D). It shows each
-bridge (name, Zigbee channel, area and stream rate), every bulb with its live colour, Lightkey fixture number,
-DMX address and reachability, the bridge's other lights, and the Lightkey patch as a copyable table.
+`hue-relay run` serves a dashboard at http://127.0.0.1:4480 (menu bar: **Open Dashboard**, ⌘D).
 
-- Click a bulb to flash it for 3 seconds (find which bulb is which).
-- Drag bulbs to change the patch order; it's saved to `hue-relay.toml` and takes effect immediately.
-- Select a bulb to see its product, model, colour range, firmware and lowest dim level, and to edit its name,
-  room and power-on setting on the bridge (**Apply power-on to all** sets every bulb in the area).
-- **Use area** appears when the Entertainment area was changed in the Hue app; it adopts the new bulbs.
+- **Top row:** Lightkey (signal, project, universe), then one card per bridge (stream rate and a live strip of
+  its bulbs). Click a card for its details in the inspector on the right.
+- **Stage** draws the Lightkey stage plan with live bulb colours; fixtures without a bulb are dashed.
+  **Bulbs** shows each bridge's bulbs as tiles.
+- Click a bulb (tile or stage) to inspect it: live level, name, room, power-on, patch, product details.
+  **Flash** blinks it for 3 seconds to find it on stage.
+- **Reorder** on a bridge lets you drag its bulbs into patch order; saved to `hue-relay.toml` immediately.
+- The Lightkey inspector picks the project, sets the input universe and first address, and has the patch as a
+  copyable list. The bridge inspector sets power-on for all its bulbs, shows its other lights, and removes it.
+- **Use Area** appears when the Entertainment area was changed in the Hue app; it adopts the new bulbs.
 
 It only listens on 127.0.0.1. `--dashboard-port 0` turns it off. Last known bridge details are kept in
 `hue-relay.cache.json` so names still show while a bridge is offline.
