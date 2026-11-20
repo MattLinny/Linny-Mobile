@@ -12,7 +12,10 @@ Color16 = tuple[int, int, int]
 
 @dataclass
 class Mapping:
-    """Light i (patched as 3-channel RGB at first_address + 3*i) drives Hue channel channels[i]."""
+    """Light i (patched as RGB at first_address + footprint*i) drives Hue channel channels[i].
+
+    footprint 3: R, G, B (8-bit). footprint 6: R, R fine, G, G fine, B, B fine (16-bit).
+    """
 
     universe: int = 0
     first_address: int = 1
@@ -20,6 +23,7 @@ class Mapping:
     gamma: float = 1.0
     signal_timeout_s: float = 5.0
     on_signal_loss: str = "hold"  # "hold" the last look, or "blackout"
+    footprint: int = 3
 
     def __post_init__(self) -> None:
         self._lut = [round(65535 * (v / 255) ** self.gamma) for v in range(256)]
@@ -35,13 +39,19 @@ class Mapping:
             return dict(self._last)
         out: dict[int, Color16] = {}
         for i, channel in enumerate(self.channels):
-            base = self.first_address - 1 + 3 * i
-            if base + 3 > len(data):
+            base = self.first_address - 1 + self.footprint * i
+            if base + self.footprint > len(data):
                 out[channel] = (0, 0, 0)
                 continue
-            out[channel] = (self._lut[data[base]], self._lut[data[base + 1]], self._lut[data[base + 2]])
+            if self.footprint == 6:
+                out[channel] = tuple(self._fine((data[base + k] << 8) | data[base + k + 1]) for k in (0, 2, 4))
+            else:
+                out[channel] = (self._lut[data[base]], self._lut[data[base + 1]], self._lut[data[base + 2]])
         self._last = out
         return dict(out)
 
+    def _fine(self, v: int) -> int:
+        return v if self.gamma == 1.0 else round(65535 * (v / 65535) ** self.gamma)
+
     def required_addresses(self) -> int:
-        return self.first_address - 1 + 3 * len(self.channels)
+        return self.first_address - 1 + self.footprint * len(self.channels)

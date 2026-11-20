@@ -52,6 +52,7 @@ class Config:
     fps: int = 50
     universe: int = 0
     first_address: int = 1
+    footprint: int = 3  # channels per bulb in Lightkey: 3 (RGB) or 6 (16-bit RGB: each colour then its fine channel)
     gamma: float = 1.0
     signal_timeout_s: float = 5.0
     on_signal_loss: str = "hold"
@@ -69,12 +70,12 @@ class Config:
         out, address = [], self.first_address
         for b in self.bridges:
             out.append(Mapping(self.universe, address, tuple(b.channels), self.gamma,
-                               self.signal_timeout_s, self.on_signal_loss))
-            address += 3 * len(b.channels)
+                               self.signal_timeout_s, self.on_signal_loss, self.footprint))
+            address += self.footprint * len(b.channels)
         return out
 
     def required_addresses(self) -> int:
-        return self.first_address - 1 + 3 * self.light_count
+        return self.first_address - 1 + self.footprint * self.light_count
 
     def next_free_address(self) -> int:
         """First address after the Hue lights and any amaran lights."""
@@ -103,6 +104,7 @@ def load(path: Path) -> Config:
         fps=out.get("fps", 50), gamma=out.get("gamma", 1.0),
         signal_timeout_s=out.get("signal_timeout_s", 5.0), on_signal_loss=out.get("on_signal_loss", "hold"),
         universe=mapping.get("universe", 0), first_address=mapping.get("first_address", 1),
+        footprint=mapping.get("channels_per_light", 3),
         lightkey_project=raw.get("lightkey", {}).get("project", ""),
         amaran=[AmaranConfig(name=a.get("name", ""), node=int(a.get("node", 0)), address=int(a.get("address", 1)),
                              kelvin_min=int(a.get("kelvin_min", 2700)), kelvin_max=int(a.get("kelvin_max", 6500)))
@@ -110,6 +112,8 @@ def load(path: Path) -> Config:
     )
     if cfg.on_signal_loss not in ("hold", "blackout"):
         raise ValueError("output.on_signal_loss must be 'hold' or 'blackout'")
+    if cfg.footprint not in (3, 6):
+        raise ValueError("mapping.channels_per_light must be 3 or 6")
     if not 1 <= cfg.fps <= 60:
         raise ValueError("output.fps must be between 1 and 60")
     return cfg
@@ -132,6 +136,7 @@ def save(cfg: Config, path: Path) -> None:
         "[mapping]",
         f"universe = {cfg.universe}",
         f"first_address = {cfg.first_address}",
+        f"channels_per_light = {cfg.footprint}  # 3 = RGB, 6 = 16-bit RGB (R, R fine, G, G fine, B, B fine)",
         "",
         "[lightkey]",
         f"project = {json.dumps(cfg.lightkey_project)}",

@@ -15,7 +15,7 @@ rm -rf "$BUILD" "$APP"
 mkdir -p "$BUILD" "$DIST"
 
 echo "1/5 Bundling the relay (PyInstaller)"
-"$PY/pip" install -q pyinstaller certifi >/dev/null
+"$PY/pyinstaller" --version >/dev/null 2>&1 || "$PY/pip" install -q pyinstaller certifi >/dev/null
 "$PY/pyinstaller" --noconfirm --clean --log-level ERROR --onedir --name hue-relay \
   --distpath "$BUILD/relay" --workpath "$BUILD/work" --specpath "$BUILD" --paths "$PROJECT" \
   --add-data "$PROJECT/hue_relay/web:hue_relay/web" --collect-data certifi \

@@ -109,7 +109,7 @@ def read_project(path: str | Path) -> dict:
     return {"path": str(path), "name": Path(path).stem, "universes": universes}
 
 
-def match(project: dict, universe: int, lights: list[dict]) -> dict:
+def match(project: dict, universe: int, lights: list[dict], footprint: int = 3) -> dict:
     """Pair the relay's lights (by DMX address) with the Lightkey fixtures on the relay's universe."""
     candidates = [u for u in project["universes"] if u["protocol"] == "sACN" and u["number"] == universe]
     guessed = False
@@ -125,7 +125,7 @@ def match(project: dict, universe: int, lights: list[dict]) -> dict:
         f = by_address.get(light["address"])
         if f:
             used.add(f["address"])
-            note = None if f["footprint"] in (None, 3) else f"{f['footprint']} channels"
+            note = None if f["footprint"] in (None, footprint) else f"{f['footprint']} channels"
             out[light["fixture"]] = {**f, "note": note}
     unmatched = [f for f in uni["fixtures"] if f["address"] not in used]
     # overlapping fixtures in Lightkey

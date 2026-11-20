@@ -166,3 +166,44 @@ def test_hue_xy_to_rgb_primaries():
     assert r == 255 and g < 60 and b < 60
     r, g, b = xy_to_rgb(0.1532, 0.0475)
     assert b == 255 and r < 120 and g < 60
+
+
+def test_sixteen_bit_mapping():
+    from hue_relay.dmx import DmxStore
+    from hue_relay.mapping import Mapping
+    store = DmxStore()
+    data = bytearray(512)
+    data[0:6] = bytes([0x12, 0x34, 0xFF, 0xFF, 0x00, 0x01])   # light 1: R, R fine, G, G fine, B, B fine
+    data[6:12] = bytes([0x80, 0x00, 0, 0, 0, 0])             # light 2 starts 6 addresses later
+    store.update(1, bytes(data))
+    m = Mapping(universe=1, first_address=1, channels=(4, 7), footprint=6)
+    assert m.frame(store) == {4: (0x1234, 0xFFFF, 0x0001), 7: (0x8000, 0, 0)}
+    assert m.required_addresses() == 12
+
+
+def test_config_channels_per_light(tmp_path):
+    from hue_relay import config as cfgmod
+    path = tmp_path / "hue-relay.toml"
+    cfg = cfgmod.Config(universe=1, footprint=6, bridges=[cfgmod.BridgeConfig(ip="1.2.3.4", channels=[0, 1])] * 2)
+    cfgmod.save(cfg, path)
+    back = cfgmod.load(path)
+    assert back.footprint == 6
+    assert [m.first_address for m in back.mappings()] == [1, 13]
+    assert back.required_addresses() == 24
+
+
+def test_store_follows_one_sender_per_universe(monkeypatch):
+    from hue_relay import dmx
+    clock = [100.0]
+    monkeypatch.setattr(dmx.time, "monotonic", lambda: clock[0])
+    store = dmx.DmxStore()
+    store.update(1, b"\x10", source="10.0.0.113", name="OLA Server")
+    store.update(1, b"\x99", source="10.0.0.238", name="OLA Server")  # a second Lightkey: ignored
+    assert store.get(1)[0] == 0x10
+    assert [(x["source"], x["following"]) for x in store.senders(1)] == [("10.0.0.113", True), ("10.0.0.238", False)]
+    clock[0] += 3  # the first one went quiet: the other takes over
+    store.update(1, b"\x99", source="10.0.0.238")
+    assert store.get(1)[0] == 0x99
+    assert [x["source"] for x in store.senders(1)] == ["10.0.0.238"]
+    store.update(1, b"\x55", source="10.0.0.5", priority=150)  # higher sACN priority wins straight away
+    assert store.get(1)[0] == 0x55

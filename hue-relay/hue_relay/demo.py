@@ -30,14 +30,14 @@ KEY_LOOKS = [(5600, 0.8), (3200, 0.55), (4300, 0.65), (3600, 0.7)]
 AMARAN_APP = [{"name": "Key Light", "node": 2}, {"name": "Back Light", "node": 4}]
 
 
-def _stage_plan() -> list[dict]:
+def _stage_plan(fp: int = 3) -> list[dict]:
     """24 fixtures in three rows of eight: the first 20 get bulbs, the last 4 are 'fixtures without a bulb'."""
     out = []
     for n in range(24):
         row, col = divmod(n, 8)
-        out.append({"name": f"B{n + 1}", "profile": "Hue Bulb", "manufacturer": "Demo", "address": 1 + 3 * n,
-                    "footprint": 3, "x": -210.0 + 60 * col, "y": 100.0 - 100 * row})
-    out.append({"name": "Key", "profile": "amaran 200x S", "manufacturer": "Demo", "address": 73,
+        out.append({"name": f"B{n + 1}", "profile": "Hue Bulb", "manufacturer": "Demo", "address": 1 + fp * n,
+                    "footprint": fp, "x": -210.0 + 60 * col, "y": 100.0 - 100 * row})
+    out.append({"name": "Key", "profile": "amaran 200x S", "manufacturer": "Demo", "address": 1 + 24 * fp,
                 "footprint": 2, "x": 0.0, "y": -150.0})
     return out
 
@@ -68,6 +68,7 @@ class DemoLive:
         self.exit_code: int | None = None
         self.can_switch = os.environ.get("HUE_RELAY_APP") == "1"
         self.universe, self.first_address = universe, 1
+        self.footprint = 3
         self.pairing: dict = {}
         self.t0 = time.monotonic()
         self.plan = _stage_plan()
@@ -165,10 +166,15 @@ class DemoLive:
         self._add(tpl)
         self.pairing = {}
 
-    def set_input(self, universe: int, first_address: int) -> None:
+    def set_input(self, universe: int, first_address: int, footprint: int | None = None) -> None:
         if not 0 <= universe <= 63999 or not 1 <= first_address <= 512:
             raise ValueError("universe 0-63999, address 1-512")
         self.universe, self.first_address = universe, first_address
+        if footprint in (3, 6) and footprint != self.footprint:
+            self.footprint, self.plan = footprint, _stage_plan(footprint)
+            for a in self.amaran:  # keep the pretend key light on the plan's Key fixture
+                if a["node"] == 2:
+                    a["address"] = 1 + 24 * footprint
 
     def choose_lightkey(self, path: str) -> None:
         pass
@@ -177,7 +183,7 @@ class DemoLive:
         fx = next((f for f in AMARAN_APP if f["node"] == node), None)
         if fx is None or any(a["node"] == node for a in self.amaran):
             raise ValueError("already added")
-        address = max([3 * sum(len(b["channels"]) for b in self.bridges) + 1] + [a["address"] + 2 for a in self.amaran])
+        address = max([self.footprint * sum(len(b["channels"]) for b in self.bridges) + 1] + [a["address"] + 2 for a in self.amaran])
         self.amaran.append({**fx, "address": address, "kelvin_min": 2700, "kelvin_max": 6500})
 
     def amaran_remove(self, i: int) -> None:
@@ -212,7 +218,7 @@ class DemoLive:
         for i, b in enumerate(self.bridges):
             lights = []
             for ch in b["channels"]:
-                address = self.first_address + 3 * (fixture - 1)
+                address = self.first_address + self.footprint * (fixture - 1)
                 f = pos.get(address)
                 x = (f["x"] + 210) / 420 if f else (fixture - 1) / max(total - 1, 1)
                 y = (f["y"] + 100) / 200 if f else 0.5
@@ -250,7 +256,7 @@ class DemoLive:
             "label": "Hue Bulbs", "index": 1, "protocol": "sACN", "number": self.universe,
             "device": "sACN (E1.31)", "fixtures": self.plan}]}
         flat = [l for b in bridges for l in b["lights"]]
-        matched = lightkey.match(project, self.universe, flat)
+        matched = lightkey.match(project, self.universe, flat, self.footprint)
         for l in flat:
             l["lightkey"] = matched["lights"].get(l["fixture"])
         amaran = []
@@ -269,7 +275,7 @@ class DemoLive:
         unmatched = []
         for f in claim_amaran(amaran, matched["unmatched"]):  # the show plays on fixtures without a bulb too
             x, y = (f["x"] + 210) / 420, (f["y"] + 100) / 200
-            n = (f["address"] - 1) // 3
+            n = (f["address"] - 1) // self.footprint
             (c1, l1), (c0, l0) = _scene(k, t, n, total, x, y), _scene(k - 1, t, n, total, x, y)
             level = l0 + (l1 - l0) * mix
             unmatched.append({**f, "rgb": [round((a + (z - a) * mix) * level) for a, z in zip(c0, c1)]})
@@ -280,8 +286,9 @@ class DemoLive:
             "lightkey_error": None, "lightkey_choice": "",
             "lightkey_candidates": [{"path": "demo", "name": "Demo Show", "folder": "Demo"}],
             "input": {"sacn": True, "artnet": False, "universe": self.universe, "first_address": self.first_address,
+                      "footprint": self.footprint, "senders": [{"source": "10.0.0.113", "name": "OLA Server", "following": True}],
                       "dmx_age": 0.0, "universes": {str(self.universe): 44}},
-            "lights": total, "channels_needed": 3 * total,
+            "lights": total, "channels_needed": self.footprint * total,
             "pairing": dict(self.pairing), "bridges": bridges,
             "amaran": amaran, "amaran_keys": "amaran app",
             "amaran_available": [f for f in AMARAN_APP if not any(a["node"] == f["node"] for a in self.amaran)],

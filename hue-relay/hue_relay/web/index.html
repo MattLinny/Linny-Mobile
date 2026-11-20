@@ -400,6 +400,7 @@ function amaranState(a) {
   if (a.state === "error") return ["bad", "Offline"];
   return ["warn", a.state === "searching" ? "Searching" : "Connecting"];
 }
+const fp = (s) => (s.input && s.input.footprint) || 3;  // DMX channels per bulb
 const fixtureLabel = (s, l) => l.lightkey ? l.lightkey.name : s.lightkey ? "—" : `#${l.fixture}`;
 const setHTML = (el, html) => { if (el && el.innerHTML !== html) el.innerHTML = html; };
 const row = (k, v, cls = "") => `<div class="row ${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
@@ -411,6 +412,9 @@ function lkState(s) {
   if (seen.length && !seen.includes(String(s.input.universe)))
     return ["warn", "Wrong universe", `Lightkey sends universe ${seen.join(", ")}`];
   if (age === null || age > 5) return ["warn", "No signal", null];
+  const snd = s.input.senders || [];
+  if (snd.length > 1)  // e.g. two Lightkeys open: the relay follows one, but the other show is still out there
+    return ["warn", `${snd.length} senders`, `Following ${snd[0].source} · ignoring ${snd.slice(1).map((x) => x.source).join(", ")}`];
   return ["ok", "Receiving", null];
 }
 function bridgeState(b) {
@@ -782,7 +786,8 @@ function bulbInsp(s) {
       ${settings}
       <div><div class="gtitle">Patch</div><div class="grp">
         ${s.lightkey ? row("Lightkey", l.lightkey ? esc(`${l.lightkey.name} · ${l.lightkey.profile || "Fixture"}`) : `<span style="color:var(--amber)">Not patched</span>`) : ""}
-        ${row("Address", esc(`${l.address}–${l.address + 2}`))}
+        ${row("Address", esc(`${l.address}–${l.address + fp(s) - 1}`))}
+        ${row("Channels", esc(fp(s) === 6 ? "16-bit RGB" : "RGB"))}
         ${row("Universe", esc(`${proto} ${s.input.universe}`))}
         ${row("Hue channel", esc(l.channel))}</div></div>
       ${bulbs.length ? `<div>${disc("about", "About", about)}</div>` : ""}
@@ -795,13 +800,13 @@ function lightkeyInsp(s) {
   const all = s.bridges.flatMap((b) => b.lights);
   const matched = all.filter((l) => l.lightkey).length;
   const key = JSON.stringify(["lk", cands, s.lightkey_choice, lk && lk.path, lk && lk.universe, lk && lk.issues,
-    lk && lk.unmatched.map((f) => f.name), s.lightkey_error, s.input.universe, s.input.first_address, s.input.sacn, s.input.artnet,
+    lk && lk.unmatched.map((f) => f.name), s.lightkey_error, s.input.universe, s.input.first_address, fp(s), s.input.sacn, s.input.artnet,
     all.map((l) => [l.fixture, l.address, lightName(l), l.lightkey && l.lightkey.name]),
     (s.amaran || []).map((a) => [a.name, a.address, a.lightkey && a.lightkey.name])]);
   const proto = [s.input.sacn && "sACN", s.input.artnet && "Art-Net"].filter(Boolean).join(" + ") || "—";
   const issues = [s.lightkey_error, ...(lk ? lk.issues : [])].filter(Boolean);
   const patch = `<div class="grp"><div class="prow head"><span></span><span>Fixture</span><span class="pa">Addr</span><span>Bulb</span></div>
-    ${all.map((l) => `<div class="prow${l.address + 2 > 512 ? " over" : ""}"><span class="sw" data-sw="${l.fixture}"></span>
+    ${all.map((l) => `<div class="prow${l.address + fp(s) - 1 > 512 ? " over" : ""}"><span class="sw" data-sw="${l.fixture}"></span>
       <span>${esc(fixtureLabel(s, l))}</span><span class="pa">${l.address}</span><span class="pn">${esc(lightName(l))}</span></div>`).join("")}
     ${(s.amaran || []).map((a) => `<div class="prow"><span class="sw" data-sw-am="${a.index}"></span>
       <span>${esc(a.lightkey ? a.lightkey.name : "—")}</span><span class="pa">${a.address}</span><span class="pn">${esc(a.name)}</span></div>`).join("")}
@@ -821,7 +826,9 @@ function lightkeyInsp(s) {
         ${row("Protocol", esc(proto))}
         ${row("Universe", `<input class="field num" id="in-universe" type="number" min="0" max="63999">`)}
         ${row("First address", `<input class="field num" id="in-address" type="number" min="1" max="512">`)}
+        ${row("Channels per bulb", `<select class="field" id="in-footprint"><option value="3">3 · RGB</option><option value="6">6 · 16-bit RGB</option></select>`)}
         ${row("Receiving", `<span id="i-rate">—</span>`)}
+        <div class="row" id="i-senders-row" hidden><span class="k">Senders</span><span class="v" id="i-senders"></span></div>
         <div class="row btn-row" id="in-apply-row" hidden><button class="btn small ghost" id="in-revert">Revert</button><button class="btn small primary" id="in-apply">Apply</button></div>
       </div></div>
       ${all.length + (s.amaran || []).length ? `<div>${disc("patch", "Patch", patch, all.length + (s.amaran || []).length)}</div>` : ""}
@@ -965,23 +972,25 @@ function bindInsp(s) {
   if (copy) copy.addEventListener("click", () => copyPatch());
   if ($("in-universe")) {
     inputShown = "";
-    const apply = () => run(api("/api/input", { universe: +$("in-universe").value, first_address: +$("in-address").value })
+    const apply = () => run(api("/api/input", { universe: +$("in-universe").value, first_address: +$("in-address").value,
+      footprint: +$("in-footprint").value })
       .then(() => { inputShown = ""; toast("Restarting relay"); }));
     $("in-apply").addEventListener("click", apply);
     $("in-revert").addEventListener("click", () => { inputShown = ""; paintInputFields(state); });
     ["in-universe", "in-address"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); }));
+    $("in-footprint").addEventListener("change", () => paintInputFields(state));
   }
 }
 
 let inputShown = "";
 function paintInputFields(s) {
-  const u = $("in-universe"), a = $("in-address");
+  const u = $("in-universe"), a = $("in-address"), f = $("in-footprint");
   if (!u) return;
-  const key = `${s.input.universe}/${s.input.first_address}`;
-  if (key !== inputShown && document.activeElement !== u && document.activeElement !== a) {
-    u.value = s.input.universe; a.value = s.input.first_address; inputShown = key;
+  const key = `${s.input.universe}/${s.input.first_address}/${fp(s)}`;
+  if (key !== inputShown && ![u, a, f].includes(document.activeElement)) {
+    u.value = s.input.universe; a.value = s.input.first_address; f.value = String(fp(s)); inputShown = key;
   }
-  $("in-apply-row").hidden = `${u.value}/${a.value}` === key;
+  $("in-apply-row").hidden = `${u.value}/${a.value}/${f.value}` === key;
 }
 
 function paintInsp(s) {
@@ -1008,6 +1017,12 @@ function paintInsp(s) {
     setHTML($("i-lk-sub"), esc(detail || t));
     const rate = s.input.universes[String(s.input.universe)];
     setHTML($("i-rate"), rate === undefined ? "—" : `${rate} packets/s`);
+    const snd = s.input.senders || [], sr = $("i-senders-row");
+    if (sr) {
+      sr.hidden = snd.length < 2;
+      sr.classList.toggle("warn", snd.length > 1);
+      setHTML($("i-senders"), snd.map((x) => esc(x.following ? `${x.source} (used)` : x.source)).join(", "));
+    }
     paintInputFields(s);
     for (const l of s.bridges.flatMap((b) => b.lights)) {
       const sw = document.querySelector(`#insp [data-sw="${l.fixture}"]`);

@@ -30,6 +30,9 @@ inactive). Both bridges are fed from the same DMX frame, so the two halves chang
    that bridge's `channels` in `hue-relay.toml` so the list is in the order you patch the lights in Lightkey.
 5. **Lightkey:**
    - Patch generic **RGB (3-channel)** fixtures back to back: light 1 at address 1, light 2 at 4 ... light 20 at 58.
+     For smoother low-level fades use **16-bit RGB (6-channel)** fixtures instead (red, red fine, green, green fine,
+     blue, blue fine): light 1 at 1, light 2 at 7 ... light 20 at 115, and set **Channels per bulb** to 6 in the
+     Lightkey inspector (`channels_per_light = 6` under `[mapping]`).
      Bridge 1's lights come first, then bridge 2's.
    - DMX output: **sACN (E1.31)** on Universe 1, multicast (default). Not Art-Net: Lightkey's own OLA helper holds
      the Art-Net port and swallows packets sent to this Mac. Config: `sacn = true`, `universe = 1`.
