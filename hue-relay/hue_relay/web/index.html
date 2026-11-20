@@ -42,6 +42,14 @@ header { position: sticky; top: 0; z-index: 30; height: var(--head); display: gr
 .mark { width: 22px; height: 22px; border-radius: 7px; flex: none;
   background: conic-gradient(from 210deg, #ff5a50, #ffb340, #30d158, #0a84ff, #bf5af2, #ff5a50);
   box-shadow: 0 0 16px rgba(255,140,90,.22), inset 0 0 0 1px rgba(255,255,255,.22); }
+.demo-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 4px 0 10px; gap: 8px; border-radius: 12px;
+  background: linear-gradient(90deg, rgba(191,90,242,.22), rgba(10,132,255,.22)); box-shadow: inset 0 0 0 1px rgba(191,90,242,.35);
+  color: #e3c6ff; font-size: 12px; font-weight: 600; letter-spacing: .01em; }
+.demo-tag .demo-exit { height: 18px; padding: 0 8px; border-radius: 9px; display: inline-grid; place-items: center;
+  background: rgba(0,0,0,.3); color: var(--text); font-weight: 500; }
+.demo-tag:hover .demo-exit { background: rgba(0,0,0,.5); }
+.demo-tag.static { padding-right: 10px; cursor: default; }
+.empty .acts { display: flex; gap: 10px; }
 .hd-right { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; }
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--s2); box-shadow: inset 0 0 0 1px var(--hair); }
 .seg button { height: 28px; padding: 0 18px; border-radius: 8px; font-weight: 500; color: var(--dim); transition: color .15s, background .15s; }
@@ -291,7 +299,8 @@ details.disc > summary:hover { color: var(--text); }
 </head>
 <body>
 <header>
-  <div class="brand"><span class="mark"></span><span>Hue Relay</span></div>
+  <div class="brand"><span class="mark"></span><span>Hue Relay</span>
+    <button class="demo-tag" id="demo-tag" hidden><span>Demo</span><span class="demo-exit">Exit</span></button></div>
   <div class="seg" id="seg"><button data-view="stage">Stage</button><button data-view="bulbs">Bulbs</button></div>
   <div class="hd-right">
     <div class="pill" id="status"><span class="dot"></span><span>Connecting</span></div>
@@ -335,7 +344,7 @@ const ICON = {
 const TINT = { ok: "48,209,88", warn: "255,179,64", bad: "255,69,58" };
 const PRESETS = [["safety", "Warm white"], ["powerfail", "Recover after power loss"], ["last_on_state", "Last state"]];
 
-let state = null, failures = 0;
+let state = null, failures = 0, lastDemo = null;
 let view = store.get("hue-relay.view", "stage");
 let insp = null;          // {kind: "bulb", b, ch} | {kind: "lightkey"} | {kind: "bridge", b}
 let reorder = null;       // bridge index being reordered
@@ -463,7 +472,8 @@ function renderBulbs(s) {
   const root = $("bulbs");
   if (!s.bridges.length) {
     root.innerHTML = `<div class="empty"><div class="orb">${ICON.bulb}</div><h2>No bridges</h2>
-      <button class="btn primary" data-add>Add Bridge</button></div>`;
+      <div class="acts"><button class="btn primary" data-add>Add Bridge</button>
+      ${s.can_switch && !s.demo ? `<button class="btn" data-demo="1">Try Demo</button>` : ""}</div></div>`;
     return;
   }
   root.innerHTML = s.bridges.map((b) => {
@@ -863,7 +873,7 @@ async function copyPatch() {
 
 // ---------- main loop ----------
 function mainKey(s) {
-  return JSON.stringify([reorder, s.lightkey && s.lightkey.unmatched.map((f) => f.address), s.bridges.map((b) => [b.ip, b.name, b.error, b.order_matches, b.area && b.area.name,
+  return JSON.stringify([s.demo, s.can_switch, reorder, s.lightkey && s.lightkey.unmatched.map((f) => f.address), s.bridges.map((b) => [b.ip, b.name, b.error, b.order_matches, b.area && b.area.name,
     b.lights.map((l) => [l.channel, l.names, l.lightkey && l.lightkey.name])])]);
 }
 function paintAll(s) {
@@ -890,6 +900,13 @@ async function tick() {
     const res = await fetch("/api/state", { cache: "no-store" });
     const s = await res.json();
     state = s; failures = 0;
+    if (lastDemo !== null && lastDemo !== !!s.demo) { insp = null; reorder = null; keys.insp = ""; }
+    lastDemo = !!s.demo;
+    const tag = $("demo-tag");
+    tag.hidden = !s.demo;
+    tag.classList.toggle("static", !s.can_switch);
+    tag.querySelector(".demo-exit").hidden = !s.can_switch;
+    tag.title = s.can_switch ? "Exit Demo" : "";
     const key = mainKey(s);
     if (key !== keys.main && !dragging) { keys.main = key; renderChain(s); renderBulbs(s); }
     applyView(s);
@@ -898,7 +915,8 @@ async function tick() {
     paintAll(s);
     paintPair();
   } catch {
-    if (++failures > 3) setHTML($("status"), `<span class="dot bad"></span><span>Relay not running</span>`);
+    if (++failures > 3) setHTML($("status"), Date.now() < switchingUntil
+      ? `<span class="dot warn"></span><span>Switching…</span>` : `<span class="dot bad"></span><span>Relay not running</span>`);
   }
 }
 
@@ -916,6 +934,7 @@ document.addEventListener("click", (e) => {
   const ua = t.closest("[data-use-area]");
   if (ua) return run(api("/api/use-area", { bridge: +ua.dataset.useArea }).then(() => toast("Area updated")));
   if (t.closest("[data-add]")) return openPair();
+  if (t.closest("[data-demo]")) return switchMode(true);
 });
 $("seg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-view]");
@@ -924,6 +943,11 @@ $("seg").addEventListener("click", (e) => {
   if (state) { applyView(state); if (!$("stage").hidden) renderStage(state); paintAll(state); }
 });
 $("scrim").addEventListener("click", closeInsp);
+$("demo-tag").addEventListener("click", () => { if (state && state.can_switch) switchMode(false); });
+let switchingUntil = 0;
+function switchMode(demo) {
+  run(api("/api/mode", { demo }).then(() => { switchingUntil = Date.now() + 20000; toast(demo ? "Starting demo" : "Leaving demo"); }));
+}
 $("add-bridge").addEventListener("click", () => openPair());
 document.addEventListener("keydown", (e) => {
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(".tile")) { e.preventDefault(); e.target.click(); return; }

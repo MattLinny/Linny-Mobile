@@ -16,10 +16,11 @@ struct RelayStatus: Decodable {
     let universe: Int
     let lights: Int
     let bridge: String
+    let demo: Bool?
 }
 
 enum RelayState: Equatable {
-    case stopped, starting, noBridges, connecting, waitingForDMX, wrongUniverse([Int]), live(Int), failed(String)
+    case stopped, starting, noBridges, connecting, waitingForDMX, wrongUniverse([Int]), live(Int), failed(String), demo
 
     var title: String {
         switch self {
@@ -30,6 +31,7 @@ enum RelayState: Equatable {
         case .waitingForDMX: return "Waiting for Lightkey"
         case .wrongUniverse(let seen): return "Wrong universe (receiving \(seen.map(String.init).joined(separator: ", ")))"
         case .live(let fps): return "Live · \(fps) fps"
+        case .demo: return "Demo Mode · pretend lights"
         case .failed(let message): return message
         }
     }
@@ -37,6 +39,7 @@ enum RelayState: Equatable {
     var symbol: String {
         switch self {
         case .live: return "lightbulb.fill"
+        case .demo: return "sparkles"
         case .stopped, .noBridges: return "lightbulb.slash"
         case .failed, .wrongUniverse: return "exclamationmark.triangle"
         default: return "lightbulb"
@@ -51,6 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private let detailRow = NSMenuItem()
     private let toggleRow = NSMenuItem()
     private let loginRow = NSMenuItem()
+    private let demoRow = NSMenuItem()
+    private let demoMenuRow = NSMenuItem()
+    private var demo = false        // not remembered: the app always starts on the real lights
+    private var switching = false   // stopping the relay on purpose, start it again straight away
 
     private let relayExe: URL
     private let supportDir = FileManager.default.homeDirectoryForCurrentUser
@@ -90,6 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         toggleRow.action = #selector(toggleRelay)
         loginRow.target = self
         loginRow.action = #selector(toggleLogin)
+        for row in [demoRow, demoMenuRow] {
+            row.title = "Demo Mode"
+            row.target = self
+            row.action = #selector(toggleDemo)
+        }
 
         menu.addItem(stateRow)
         menu.addItem(detailRow)
@@ -98,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         menu.addItem(.separator())
         menu.addItem(toggleRow)
         menu.addItem(withTitle: "Restart Relay", action: #selector(restartRelay), keyEquivalent: "r").target = self
+        menu.addItem(demoRow)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Show Log", action: #selector(showLog), keyEquivalent: "l").target = self
         menu.addItem(loginRow)
@@ -146,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         let quitItem = item("Quit Hue Relay", #selector(quit), "q"); quitItem.target = self
         submenu("Hue Relay", [
             item("About Hue Relay", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
-            .separator(), restart, log, .separator(),
+            .separator(), restart, demoMenuRow, log, .separator(),
             item("Hide Hue Relay", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             .separator(), quitItem])
@@ -185,10 +198,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = relayExe
-        p.arguments = ["-c", configURL.path, "run", "--status"]
+        p.arguments = ["-c", configURL.path, demo ? "demo" : "run", "--status"]
         p.currentDirectoryURL = supportDir
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
+        env["HUE_RELAY_APP"] = "1"  // lets the dashboard switch between demo and normal mode
         p.environment = env
 
         let out = Pipe(), err = Pipe()
@@ -238,9 +252,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             state = .stopped
             return
         }
-        if p.terminationStatus == 75 {  // the relay asked to be restarted (bridges or inputs changed)
+        // 75: restart (bridges or inputs changed); 76 / 77: restart as the demo / on the real lights.
+        if switching || [75, 76, 77].contains(p.terminationStatus) {
+            if p.terminationStatus == 76 { demo = true }
+            if p.terminationStatus == 77 { demo = false }
+            switching = false
             restartDelay = 1
             startRelay()
+            refresh()
             return
         }
         state = .failed(lastWarning ?? "Relay stopped unexpectedly")
@@ -295,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             state = lastWarning.map { .failed($0) } ?? .starting
             return
         }
+        if s.demo == true { state = .demo; return }
         let down = (s.bridges ?? []).filter { $0.fps == 0 }
         if s.lights == 0 && (s.bridges ?? []).isEmpty {
             state = .noBridges
@@ -326,6 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             detailRow.isHidden = true
         }
         toggleRow.title = process == nil ? "Start Relay" : "Stop Relay"
+        demoRow.state = demo ? .on : .off
+        demoMenuRow.state = demo ? .on : .off
         loginRow.title = "Start at Login"
         loginRow.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
@@ -347,7 +369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         restartDelay = 1
         if process == nil { startRelay(); return }
         wantRunning = true
+        switching = true
         stopProcess(wait: true)  // processEnded restarts it
+    }
+
+    @objc private func toggleDemo() {
+        demo.toggle()
+        refresh()
+        restartRelay()
     }
 
     @objc private func toggleLogin() {

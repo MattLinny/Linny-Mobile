@@ -54,6 +54,8 @@ class Live:
         self.cfg, self.cfg_path, self.store = cfg, cfg_path, store
         self.stop = stop or threading.Event()
         self.restart_requested = False
+        self.exit_code: int | None = None  # set when the Mac app should restart the relay in another mode
+        self.can_switch = os.environ.get("HUE_RELAY_APP") == "1"
         self.pairing: dict = {}  # the bridge being added from the dashboard
         self.lk_candidates: list[str] = []
         self.lk_project: dict | None = None
@@ -104,6 +106,16 @@ class Live:
         cfgmod.save(self.cfg, self.cfg_path)
         self.restart_requested = True
         threading.Timer(0.3, self.stop.set).start()  # let the HTTP reply go out first
+
+    def switch_mode(self, demo: bool) -> None:
+        """Ask the Mac app to restart the relay as the demo (only the app can do that)."""
+        if not demo:
+            return
+        if not self.can_switch:
+            raise ValueError("run `hue-relay demo` in Terminal for the demo")
+        from .demo import DEMO_EXIT
+        self.exit_code = DEMO_EXIT
+        threading.Timer(0.3, self.stop.set).start()
 
     def discover(self) -> list[dict]:
         ips = []
@@ -362,6 +374,7 @@ class Live:
             lk = {"name": self.lk_project["name"], "path": self.lk_project["path"],
                   "universe": matched["universe"], "unmatched": matched["unmatched"], "issues": matched["issues"]}
         return {
+            "demo": False, "can_switch": self.can_switch,
             "lightkey": lk, "lightkey_error": self.lk_error,
             "lightkey_choice": cfg.lightkey_project,
             "lightkey_candidates": [{"path": p, "name": os.path.basename(p)[:-len(".lightkeyproj")],
@@ -453,7 +466,7 @@ def _bridge_details(bridge: HueBridge, area_id: str) -> dict:
     }
 
 
-def serve(live: Live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
+def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -485,6 +498,9 @@ def serve(live: Live, port: int, stop: threading.Event) -> ThreadingHTTPServer |
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 if self.path == "/api/discover":
                     return self._json({"bridges": live.discover()})
+                if self.path == "/api/mode":
+                    live.switch_mode(bool(body.get("demo")))
+                    return self._json({"ok": True})
                 if self.path == "/api/lightkey":
                     live.choose_lightkey(str(body.get("path", "")))
                     return self._json({"ok": True})

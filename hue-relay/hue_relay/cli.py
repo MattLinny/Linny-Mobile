@@ -191,8 +191,29 @@ def cmd_run(args) -> None:
     _wait_streamers(stop)
     for rx in receivers:
         rx.stop()
+    if live.exit_code:
+        sys.exit(live.exit_code)
     if live.restart_requested:
         sys.exit(RESTART_EXIT)
+
+
+def cmd_demo(args) -> None:
+    """The dashboard with pretend bridges and bulbs; nothing is sent to real lights."""
+    from .demo import DemoLive
+    stop = _stop_event()
+    live = DemoLive(stop)
+    if not dashboard.serve(live, args.dashboard_port, stop):
+        sys.exit(f"error: port {args.dashboard_port} is busy (is the relay or the app running?)")
+    if args.status:
+        def status() -> None:
+            while not stop.wait(1.0):
+                print("@status " + json.dumps(live.status_line()), flush=True)
+        threading.Thread(target=status, daemon=True).start()
+    else:
+        print(f"Demo at http://127.0.0.1:{args.dashboard_port}  (Ctrl-C to quit)")
+    stop.wait()
+    if live.exit_code:
+        sys.exit(live.exit_code)
 
 
 def _status_lines(store: DmxStore, streamers: list[HueStreamer], cfg: cfgmod.Config,
@@ -254,6 +275,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--dashboard-port", type=int, default=dashboard.DEFAULT_PORT,
                    help="serve the dashboard on 127.0.0.1 at this port (0 = off)")
     p.set_defaults(func=cmd_run)
+    p = sub.add_parser("demo", help="the dashboard with pretend bridges and bulbs (no real lights)")
+    p.add_argument("--status", action="store_true", help="print a JSON status line every second")
+    p.add_argument("--dashboard-port", type=int, default=dashboard.DEFAULT_PORT)
+    p.set_defaults(func=cmd_demo)
     p = sub.add_parser("test", help="stream a test pattern to the lights")
     p.add_argument("pattern", choices=["flash", "chase", "colors"])
     p.add_argument("--hz", type=float, default=2.0)

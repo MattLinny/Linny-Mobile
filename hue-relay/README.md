@@ -52,6 +52,11 @@ inactive). Both bridges are fed from the same DMX frame, so the two halves chang
 - First launch on a Mac: allow Local Network access. The app is ad-hoc signed, so on another Mac right-click the
   app and choose **Open** the first time (or allow it in System Settings → Privacy & Security). Apple silicon only.
 
+**Demo Mode** (Hue Relay menu, the menu bar menu, or **Try Demo** when no bridges are added) restarts the relay
+with pretend bridges and bulbs playing a "Demo Show", so the dashboard can be tried anywhere. Nothing is sent
+to real lights, and edits only change the pretend bulbs. **Exit** next to the Demo tag (or the menu item again)
+goes back to the real lights; the app always starts on the real lights. From Terminal: `hue-relay demo`.
+
 `macos/build.sh` still builds a developer version that runs the relay from this folder's `.venv`.
 
 ## Dashboard
