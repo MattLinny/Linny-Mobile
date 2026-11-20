@@ -136,8 +136,7 @@ main { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 20px
 .stage .lamp { cursor: pointer; }
 .stage .lbl { font: 600 11px var(--font); fill: var(--dim); text-anchor: middle; }
 .stage .lamp.sel .lbl { fill: var(--text); }
-.stage .ghost circle { fill: none; stroke: rgba(255,255,255,.16); stroke-dasharray: 2 2.5; }
-.stage .ghost text { font: 500 10px var(--font); fill: rgba(255,255,255,.2); text-anchor: middle; }
+.stage .ghost text { font: 500 10.5px var(--font); fill: rgba(255,255,255,.38); text-anchor: middle; }
 .stage .halo { mix-blend-mode: screen; }
 
 /* ---------- bulbs ---------- */
@@ -375,6 +374,8 @@ const rgbOf = (l) => (l.status && l.status.color) || [0, 0, 0];
 const isOn = (l) => !!(l.status && l.status.on) && l.reachable !== false;
 const level = (l) => isOn(l) ? Math.max(.15, (l.status.brightness || 0) / 100) : 0;
 const luma = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+// What Lightkey sends (raw DMX rgb, already scaled by its dimmer): full colour and a 0-1 level.
+const dmx = (rgb) => { const m = Math.max(...(rgb || [0])); return m ? { c: rgb.map((v) => Math.round(v * 255 / m)), lv: Math.max(.15, m / 255) } : { c: [0, 0, 0], lv: 0 }; };
 const fixtureLabel = (s, l) => l.lightkey ? l.lightkey.name : s.lightkey ? "—" : `#${l.fixture}`;
 const setHTML = (el, html) => { if (el && el.innerHTML !== html) el.innerHTML = html; };
 const row = (k, v, cls = "") => `<div class="row ${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
@@ -409,10 +410,9 @@ function overall(s) {
 // Every fixture in the Lightkey patch (or every relay light without a project), by address.
 function lkFixtures(s) {
   const lights = s.bridges.flatMap((b) => b.lights);
-  if (!s.lightkey || !s.lightkey.universe) return lights.map((l) => ({ address: l.address, light: l }));
-  const byAddr = new Map(lights.filter((l) => l.lightkey).map((l) => [l.address, l]));
-  return [...lights.filter((l) => l.lightkey).map((l) => ({ address: l.address, light: l })),
-    ...s.lightkey.unmatched.map((f) => ({ address: f.address, light: byAddr.get(f.address) || null }))]
+  if (!s.lightkey || !s.lightkey.universe) return lights.map((l) => ({ address: l.address, bulb: true, rgb: l.rgb }));
+  return [...lights.filter((l) => l.lightkey).map((l) => ({ address: l.address, bulb: true, rgb: l.rgb })),
+    ...s.lightkey.unmatched.map((f) => ({ address: f.address, bulb: false, rgb: f.rgb }))]
     .sort((a, b) => a.address - b.address);
 }
 function renderChain(s) {
@@ -449,9 +449,9 @@ function paintLkSegs(el, fixtures) {
     el.classList.toggle("strip", mode === "strip");
     el.innerHTML = mode === "strip" ? "<i></i>" : fixtures.map(() => "<i></i>").join("");
   }
-  const colour = (f) => {
-    const l = f.light, lv = l ? level(l) : 0, [r, g, b] = l ? rgbOf(l) : [0, 0, 0];
-    return lv ? `rgba(${r},${g},${b},${(.35 + .65 * lv).toFixed(2)})` : l ? "" : "rgba(255,255,255,.04)";
+  const colour = (f) => {  // what Lightkey sends; fixtures without a bulb a little dimmer
+    const { c: [r, g, b], lv } = dmx(f.rgb);
+    return lv ? `rgba(${r},${g},${b},${((.35 + .65 * lv) * (f.bulb ? 1 : .55)).toFixed(2)})` : f.bulb ? "" : "rgba(255,255,255,.04)";
   };
   if (mode === "segs") {
     fixtures.forEach((f, i) => { el.children[i].style.background = colour(f); });
@@ -585,7 +585,7 @@ function stagePoints(s) {
   const ghosts = s.lightkey ? s.lightkey.unmatched.filter((f) => f.x != null) : [];
   return { placed, ghosts };
 }
-const hasStage = (s) => stagePoints(s).placed.length > 0;
+const hasStage = (s) => { const p = stagePoints(s); return p.placed.length + p.ghosts.length > 0; };
 function renderStage(s) {
   const el = $("stage");
   const { placed, ghosts } = stagePoints(s);
@@ -611,7 +611,10 @@ function renderStage(s) {
   const X = (x) => (ox + (x - minX) * k).toFixed(1), Y = (y) => (oy + (maxY - y) * k).toFixed(1);  // Lightkey's stage y points up
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">
     <defs><filter id="glow" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="9"/></filter></defs>
-    ${ghosts.map((f) => `<g class="ghost" transform="translate(${X(f.x)} ${Y(f.y)})"><circle r="${(5 * sc).toFixed(1)}"/><text y="${(5 * sc + 13).toFixed(1)}">${esc(f.name)}</text></g>`).join("")}
+    ${ghosts.map((f) => `<g class="lamp ghost" data-fx="${f.address}" transform="translate(${X(f.x)} ${Y(f.y)})">
+      <circle class="halo" r="${(18 * sc).toFixed(1)}" filter="url(#glow)" opacity="0"/>
+      <circle class="core" r="${(9.5 * sc).toFixed(1)}" stroke-width="1.6" stroke-dasharray="3 2.5"/>
+      <text y="${(9 * sc + 15).toFixed(1)}">${esc(f.name)}</text></g>`).join("")}
     ${placed.map(({ l, b }) => `<g class="lamp" data-b="${b}" data-ch="${l.channel}" transform="translate(${X(l.lightkey.x)} ${Y(l.lightkey.y)})">
       <circle class="halo" r="${(24 * sc).toFixed(1)}" filter="url(#glow)" opacity="0"/>
       <circle class="ring" r="${(15.5 * sc).toFixed(1)}" fill="none" stroke-width="2" stroke="transparent"/>
@@ -619,11 +622,24 @@ function renderStage(s) {
       <text class="lbl" y="${(10.5 * sc + 15).toFixed(1)}">${esc(l.lightkey.name)}</text></g>`).join("")}
   </svg>`;
 }
+// The stage shows what Lightkey sends to every fixture. A red dashed edge: it isn't reaching that bulb
+// (bulb unreachable or its bridge not streaming). A white dashed edge: no bulb, Lightkey only.
 function paintStage(s) {
+  for (const f of (s.lightkey ? s.lightkey.unmatched : [])) {
+    const g = document.querySelector(`#stage .ghost[data-fx="${f.address}"]`);
+    if (!g) continue;
+    const { c: [r, gg, bl], lv } = dmx(f.rgb);
+    g.querySelector(".halo").setAttribute("opacity", (lv * .3).toFixed(2));
+    g.querySelector(".halo").setAttribute("fill", lv ? `rgb(${r},${gg},${bl})` : "none");
+    // No bulb: a dashed ring in Lightkey's colour, lightly filled, so it reads as a preview rather than a bulb.
+    const core = g.querySelector(".core");
+    core.setAttribute("fill", lv ? `rgba(${r},${gg},${bl},${(.18 + .3 * lv).toFixed(2)})` : "transparent");
+    core.setAttribute("stroke", lv ? `rgb(${r},${gg},${bl})` : "rgba(255,255,255,.3)");
+  }
   for (const b of s.bridges) for (const l of b.lights) {
     const g = document.querySelector(`#stage .lamp[data-b="${b.index}"][data-ch="${l.channel}"]`);
     if (!g) continue;
-    const [r, gg, bl] = rgbOf(l), lv = level(l), unreach = l.reachable === false;
+    const { c: [r, gg, bl], lv } = dmx(l.rgb), unreach = l.reachable === false || !(b.fps > 0);
     const sel = insp && insp.kind === "bulb" && insp.b === b.index && insp.ch === l.channel;
     const halo = g.querySelector(".halo"), core = g.querySelector(".core"), ring = g.querySelector(".ring");
     halo.setAttribute("opacity", (lv * .9).toFixed(2));
@@ -949,6 +965,7 @@ document.addEventListener("click", (e) => {
   if (open) return openInsp(open.dataset.open === "lightkey" ? { kind: "lightkey" } : { kind: "bridge", b: +open.dataset.b });
   const tile = t.closest(".tile");
   if (tile && !tile.closest(".reordering")) return openInsp({ kind: "bulb", b: +tile.dataset.b, ch: +tile.dataset.ch });
+  if (t.closest("#stage .ghost")) return openInsp({ kind: "lightkey" });
   const lamp = t.closest("#stage .lamp");
   if (lamp) return openInsp({ kind: "bulb", b: +lamp.dataset.b, ch: +lamp.dataset.ch });
   const ro = t.closest("[data-reorder]");

@@ -371,8 +371,15 @@ class Live:
             matched = lightkey.match(self.lk_project, cfg.universe, flat)
             for l in flat:
                 l["lightkey"] = matched["lights"].get(l["fixture"])
+            # What Lightkey sends to fixtures without a bulb too, so the stage plan previews the whole show.
+            uni = matched["universe"]
+            lk_data = store.get(uni["number"]) if uni and uni["protocol"] == "sACN" else None
+            lk_data = lk_data if lk_data is not None else data
+            unmatched = [{**f, "rgb": list(lk_data[f["address"] - 1:f["address"] + 2])
+                          if lk_data is not None and f["address"] + 1 < len(lk_data) else [0, 0, 0]}
+                         for f in matched["unmatched"]]
             lk = {"name": self.lk_project["name"], "path": self.lk_project["path"],
-                  "universe": matched["universe"], "unmatched": matched["unmatched"], "issues": matched["issues"]}
+                  "universe": uni, "unmatched": unmatched, "issues": matched["issues"]}
         return {
             "demo": False, "can_switch": self.can_switch,
             "lightkey": lk, "lightkey_error": self.lk_error,

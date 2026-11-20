@@ -227,10 +227,17 @@ class DemoLive:
         matched = lightkey.match(project, self.universe, flat)
         for l in flat:
             l["lightkey"] = matched["lights"].get(l["fixture"])
+        unmatched = []
+        for f in matched["unmatched"]:  # the show plays on fixtures without a bulb too
+            x, y = (f["x"] + 210) / 420, (f["y"] + 100) / 200
+            n = (f["address"] - 1) // 3
+            (c1, l1), (c0, l0) = _scene(k, t, n, total, x, y), _scene(k - 1, t, n, total, x, y)
+            level = l0 + (l1 - l0) * mix
+            unmatched.append({**f, "rgb": [round((a + (z - a) * mix) * level) for a, z in zip(c0, c1)]})
         return {
             "demo": True, "can_switch": self.can_switch,
             "lightkey": {"name": "Demo Show", "path": "demo", "universe": matched["universe"],
-                         "unmatched": matched["unmatched"], "issues": matched["issues"]},
+                         "unmatched": unmatched, "issues": matched["issues"]},
             "lightkey_error": None, "lightkey_choice": "",
             "lightkey_candidates": [{"path": "demo", "name": "Demo Show", "folder": "Demo"}],
             "input": {"sacn": True, "artnet": False, "universe": self.universe, "first_address": self.first_address,

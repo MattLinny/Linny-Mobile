@@ -16,6 +16,7 @@ def test_demo_snapshot_matches_lightkey_and_takes_edits():
     first = s["bridges"][0]["lights"][0]
     assert first["lightkey"]["name"] == "B1" and first["address"] == 1
     assert [f["name"] for f in s["lightkey"]["unmatched"]] == ["B21", "B22", "B23", "B24"]
+    assert all(len(f["rgb"]) == 3 and max(f["rgb"]) > 0 for f in s["lightkey"]["unmatched"])  # the show plays there too
 
     live.rename(0, "10.0.0.201-dev-0", "Pulpit")
     live.set_order(0, [1, 0, *range(2, 10)])

@@ -65,7 +65,9 @@ goes back to the real lights; the app always starts on the real lights. From Ter
 
 - **Top row:** Lightkey (signal, project, universe), then one card per bridge (stream rate and a live strip of
   its bulbs). Click a card for its details in the inspector on the right.
-- **Stage** draws the Lightkey stage plan with live bulb colours; fixtures without a bulb are dashed.
+- **Stage** draws the Lightkey stage plan with what Lightkey is sending to every fixture, so it previews a
+  show even with no bridge connected. Fixtures without a bulb are dashed rings; a red dashed edge means that
+  bulb isn't getting it (bulb unreachable or its bridge offline).
   **Bulbs** shows each bridge's bulbs as tiles.
 - Click a bulb (tile or stage) to inspect it: live level, name, room, power-on, patch, product details.
   **Flash** blinks it for 3 seconds to find it on stage.
