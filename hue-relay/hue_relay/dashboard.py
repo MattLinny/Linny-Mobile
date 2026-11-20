@@ -77,6 +77,7 @@ class Live:
         self._fps: tuple[float, list[int], list[int]] = (time.monotonic(), [], [])
         self.amaran: list = []                 # AmaranOutput per cfg.amaran entry, started by start_amaran()
         self.amaran_available: list[dict] = []  # lights in the amaran app (name, node), refreshed by the poller
+        self.amaran_keys: str | None = None     # where the mesh keys come from: "amaran app" / "saved copy"
 
     # --- amaran lights (Bluetooth) ---
 
@@ -96,17 +97,16 @@ class Live:
         """One Bluetooth connection per amaran light. Only called when some are configured."""
         from .amaran import AmaranOutput
         for i, a in enumerate(self.cfg.amaran):
-            out = AmaranOutput(a.name, a.node, lambda i=i: self._amaran_look(i),
-                               self.cfg_path.with_name("amaran-seq.json"), (a.kelvin_min, a.kelvin_max))
+            out = AmaranOutput(a.name, a.node, lambda i=i: self._amaran_look(i), kelvin_range=(a.kelvin_min, a.kelvin_max))
             self.amaran.append(out)
             threading.Thread(target=out.run, args=(stop,), daemon=False, name=f"stream-amaran-{a.node}").start()
 
     def refresh_amaran_available(self) -> None:
-        from .amaran import amaran_fixtures
+        from .amaran import amaran_fixtures, mesh_source
         try:
-            self.amaran_available = amaran_fixtures()
+            self.amaran_available, self.amaran_keys = amaran_fixtures(), mesh_source()
         except Exception:  # noqa: BLE001 - the amaran app's database is optional
-            self.amaran_available = []
+            self.amaran_available, self.amaran_keys = [], None
 
     def amaran_add(self, node: int) -> None:
         self.refresh_amaran_available()
@@ -457,7 +457,7 @@ class Live:
             "lights": cfg.light_count, "channels_needed": cfg.required_addresses(),
             "pairing": {k: v for k, v in self.pairing.items() if k != "started"},
             "bridges": bridges,
-            "amaran": amaran,
+            "amaran": amaran, "amaran_keys": self.amaran_keys,
             "amaran_available": [f for f in self.amaran_available if not any(a.node == f["node"] for a in cfg.amaran)],
         }
 

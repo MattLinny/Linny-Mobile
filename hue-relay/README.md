@@ -89,8 +89,11 @@ An amaran light added in the **amaran Desktop** app can be driven from Lightkey 
 3. Lightkey: patch a 2-channel fixture there: **dimmer** (0 = off), then **colour temperature** (0 = 2700 K,
    255 = 6500 K).
 
-The first time, macOS asks to let Hue Relay use Bluetooth. The mesh keys are read from the amaran app's database
-on this Mac when the relay connects; they are not copied into `hue-relay.toml`. Changes are sent up to ~15 times a
+The first time, macOS asks to let Hue Relay use Bluetooth. The mesh keys come from the amaran app's database on
+this Mac; when the relay connects it also keeps a private copy in `~/Library/Application Support/Hue Relay/amaran-mesh.json`
+(owner-only, never in `hue-relay.toml` or the project). **Another Mac without the amaran app:** copy that file to the
+same folder there, then add the light from the dashboard. Each Mac sends as its own mesh address (kept in
+`amaran-seq.json` next to it), so both can drive the same light. Changes are sent up to ~15 times a
 second (the newest value wins), so it suits a key or fill light, not fast chases. Connecting takes about 15 seconds
 after the relay starts. `tools/amaran_test.py` drives the light directly from Terminal for checking a setup.
 

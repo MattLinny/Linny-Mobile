@@ -19,11 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from bleak import BleakClient, BleakScanner  # noqa: E402
 
-from hue_relay.amaran import (DATA_IN, DATA_OUT, GROUP_ALL, PROVISIONER, PROXY_SERVICE, SRC, Mesh, _be,  # noqa: E402
+from hue_relay.amaran import (DATA_IN, DATA_OUT, GROUP_ALL, PROVISIONER, PROXY_SERVICE, Mesh, _be,  # noqa: E402
                               _mesh_keys, _Seq, amaran_fixtures, t_cct, t_onoff, t_status)
-
-SEQ_FILE = Path.home() / "Library/Application Support/Hue Relay/amaran-seq.json"
-
 
 async def main(argv: list[str]) -> None:
     cmd = argv[0] if argv else "status"
@@ -32,7 +29,7 @@ async def main(argv: list[str]) -> None:
         sys.exit("No lights in the amaran app.")
     dst = fixtures[0]["node"]
     print(f"Target: {fixtures[0]['name']} (node {dst})")
-    mesh = Mesh(*_mesh_keys(), _Seq(SEQ_FILE))
+    mesh = Mesh(*_mesh_keys(), _Seq())
     replies: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
     mesh.on_status = lambda src, st: loop.call_soon_threadsafe(replies.put_nowait, (src, st, time.monotonic()))
@@ -57,7 +54,7 @@ async def main(argv: list[str]) -> None:
         await asyncio.sleep(1)
         await write(mesh.config_pdu(0x00, b"\x00"))
         await asyncio.sleep(0.5)
-        await write(mesh.config_pdu(0x01, b"".join(_be(a, 2) for a in (SRC, PROVISIONER, 0xFFFF, GROUP_ALL))))
+        await write(mesh.config_pdu(0x01, b"".join(_be(a, 2) for a in (mesh.src, PROVISIONER, 0xFFFF, GROUP_ALL))))
         await asyncio.sleep(0.3)
 
         async def send(payload: bytes) -> None:

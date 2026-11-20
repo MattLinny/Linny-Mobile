@@ -283,7 +283,7 @@ class DemoLive:
                       "dmx_age": 0.0, "universes": {str(self.universe): 44}},
             "lights": total, "channels_needed": 3 * total,
             "pairing": dict(self.pairing), "bridges": bridges,
-            "amaran": amaran,
+            "amaran": amaran, "amaran_keys": "amaran app",
             "amaran_available": [f for f in AMARAN_APP if not any(a["node"] == f["node"] for a in self.amaran)],
         }
 

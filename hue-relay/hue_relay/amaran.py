@@ -15,6 +15,8 @@ import asyncio
 import glob
 import json
 import logging
+import os
+import random
 import subprocess
 import threading
 import time
@@ -31,11 +33,14 @@ PROXY_SERVICE = "00001828-0000-1000-8000-00805f9b34fb"
 DATA_IN = "00002add-0000-1000-8000-00805f9b34fb"
 DATA_OUT = "00002ade-0000-1000-8000-00805f9b34fb"
 PROVISIONER = 0x0001     # the amaran apps' address; status replies go here
-SRC = 0x7FF0             # ours, so our sequence numbers never collide with the app's
+SRC = 0x7FF0             # the first Mac's sender address; every other Mac picks its own (see _Seq)
 GROUP_ALL = 0xC000
 TTL = 10
 TELINK_OP = 0x26
 DB_GLOB = "~/Library/Application Support/amaran Desktop/*/amaran.db"
+STATE_DIR = Path("~/Library/Application Support/Hue Relay").expanduser()
+SEQ_PATH = STATE_DIR / "amaran-seq.json"    # this Mac's sender address and sequence number
+KEYS_PATH = STATE_DIR / "amaran-mesh.json"  # private copy of the mesh keys, for Macs without the amaran app
 SEND_INTERVAL_S = 0.066  # at most ~15 updates a second; the newest value always wins
 SETTLE_S = 0.4           # resend the final value once a fade stops (commands aren't acknowledged)
 STATUS_EVERY_S = 5.0
@@ -140,33 +145,62 @@ def _db_path() -> str | None:
     return found[0] if found else None
 
 
-def amaran_fixtures() -> list[dict]:
-    """Lights added in the amaran app: name and mesh node address only (no keys)."""
+def _read_db() -> dict | None:
+    """Keys and lights from the amaran app on this Mac, or None if it isn't set up here."""
     import sqlite3
     path = _db_path()
     if not path:
-        return []
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        return [{"name": n, "node": a} for n, a in
-                con.execute("select name, node_address from fixtures where state is null or state >= 0 order by node_address")]
-    finally:
-        con.close()
-
-
-def _mesh_keys() -> tuple[bytes, bytes]:
-    import sqlite3
-    path = _db_path()
-    if not path:
-        raise RuntimeError("amaran app not set up on this Mac")
+        return None
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         row = con.execute("select net_key, app_key from mesh limit 1").fetchone()
+        fixtures = [{"name": n, "node": a} for n, a in con.execute(
+            "select name, node_address from fixtures where state is null or state >= 0 order by node_address")]
     finally:
         con.close()
-    if not row:
-        raise RuntimeError("no mesh in the amaran app")
-    return bytes.fromhex(row[0]), bytes.fromhex(row[1])
+    return {"net_key": row[0], "app_key": row[1], "fixtures": fixtures} if row else None
+
+
+def _read_copy() -> dict | None:
+    try:
+        d = json.loads(KEYS_PATH.read_text())
+        return d if d.get("net_key") and d.get("app_key") else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _save_copy(mesh: dict) -> None:
+    """Keep the keys in Hue Relay's own settings (owner-only), so this file can be copied to another Mac."""
+    if _read_copy() == mesh:
+        return
+    KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(KEYS_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(mesh, f)
+    os.chmod(KEYS_PATH, 0o600)
+
+
+def mesh_source() -> str | None:
+    if _db_path():
+        return "amaran app"
+    return "saved copy" if _read_copy() else None
+
+
+def amaran_fixtures() -> list[dict]:
+    """Lights from the amaran app (or the saved copy): name and mesh node address only, no keys."""
+    mesh = _read_db() or _read_copy()
+    return list(mesh.get("fixtures", [])) if mesh else []
+
+
+def _mesh_keys() -> tuple[bytes, bytes]:
+    mesh = _read_db()
+    if mesh:
+        _save_copy(mesh)
+    else:
+        mesh = _read_copy()
+    if not mesh:
+        raise RuntimeError("No amaran keys on this Mac: add the light in the amaran app, or copy amaran-mesh.json here")
+    return bytes.fromhex(mesh["net_key"]), bytes.fromhex(mesh["app_key"])
 
 
 def amaran_app_running() -> bool:
@@ -196,19 +230,21 @@ def dmx_look(dimmer: int, cct: int, kelvin_min: int, kelvin_max: int) -> Look:
 class _Seq:
     """Sequence numbers must only go up (lights drop replays), so blocks are reserved on disk."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path = SEQ_PATH):
         self.path = path
         try:
-            self.next = int(json.loads(path.read_text())["seq"])
+            saved = json.loads(path.read_text())
+            self.next, self.src = int(saved["seq"]), int(saved.get("src", SRC))
         except (OSError, ValueError, KeyError, TypeError):
-            self.next = 0x100
+            # A new Mac: its own sender address, so the light never mistakes its numbers for another Mac's.
+            self.next, self.src = 0x100, random.randrange(0x7000, 0x7FF0)
         self.limit = self.next
 
     def take(self) -> int:
         if self.next >= self.limit:
             self.limit = self.next + 256
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"src": SRC, "seq": self.limit}))
+            self.path.write_text(json.dumps({"src": self.src, "seq": self.limit}))
         self.next += 1
         return self.next - 1
 
@@ -220,6 +256,7 @@ class Mesh:
         self.app, self.aid = app_key, k4(app_key)
         self.iv = 0
         self.seq = seq
+        self.src = seq.src
         self.client = None
         self._sar = b""
         self.on_status = None  # callback(src, decoded)
@@ -227,17 +264,17 @@ class Mesh:
     def _network(self, ctl: int, ttl: int, dst: int, transport: bytes, proxy: bool) -> bytes:
         seq = self.seq.take()
         if proxy:
-            nonce = b"\x03\x00" + _be(seq, 3) + _be(SRC, 2) + b"\x00\x00" + _be(self.iv, 4)
+            nonce = b"\x03\x00" + _be(seq, 3) + _be(self.src, 2) + b"\x00\x00" + _be(self.iv, 4)
         else:
-            nonce = b"\x00" + bytes([(ctl << 7) | ttl]) + _be(seq, 3) + _be(SRC, 2) + b"\x00\x00" + _be(self.iv, 4)
+            nonce = b"\x00" + bytes([(ctl << 7) | ttl]) + _be(seq, 3) + _be(self.src, 2) + b"\x00\x00" + _be(self.iv, 4)
         enc = AESCCM(self.enc, tag_length=8 if ctl else 4).encrypt(nonce, _be(dst, 2) + transport, None)
         pecb = _ecb(self.priv, bytes(5) + _be(self.iv, 4) + enc[:7])
-        hdr = bytes([(ctl << 7) | ttl]) + _be(seq, 3) + _be(SRC, 2)
+        hdr = bytes([(ctl << 7) | ttl]) + _be(seq, 3) + _be(self.src, 2)
         return bytes([((self.iv & 1) << 7) | self.nid]) + bytes(a ^ b for a, b in zip(hdr, pecb)) + enc
 
     def access_pdu(self, dst: int, params: bytes) -> bytes:
         seq = self.seq.next  # the network layer takes this same number
-        nonce = b"\x01\x00" + _be(seq, 3) + _be(SRC, 2) + _be(dst, 2) + _be(self.iv, 4)
+        nonce = b"\x01\x00" + _be(seq, 3) + _be(self.src, 2) + _be(dst, 2) + _be(self.iv, 4)
         upper = AESCCM(self.app, tag_length=4).encrypt(nonce, bytes([TELINK_OP]) + params, None)
         return b"\x00" + self._network(0, TTL, dst, bytes([0x40 | self.aid]) + upper, proxy=False)
 
@@ -293,7 +330,7 @@ class AmaranOutput:
     `look()` is called from the relay (it returns what Lightkey asks for now, or None to hold).
     """
 
-    def __init__(self, name: str, node: int, look, seq_path: Path, kelvin_range=(2700, 6500)):
+    def __init__(self, name: str, node: int, look, seq_path: Path = SEQ_PATH, kelvin_range=(2700, 6500)):
         self.name, self.node, self.look = name, node, look
         self.kelvin_range = kelvin_range
         self.seq_path = seq_path
@@ -397,7 +434,7 @@ class AmaranOutput:
                 await asyncio.wait_for(events["filter"].wait(), 2)
             except asyncio.TimeoutError:
                 pass
-            await write(mesh.config_pdu(0x01, b"".join(_be(a, 2) for a in (SRC, PROVISIONER, 0xFFFF, GROUP_ALL))))
+            await write(mesh.config_pdu(0x01, b"".join(_be(a, 2) for a in (mesh.src, PROVISIONER, 0xFFFF, GROUP_ALL))))
             await asyncio.sleep(0.3)
             self.state, self.error = "connected", None
             log.info("amaran %s connected", self.name)

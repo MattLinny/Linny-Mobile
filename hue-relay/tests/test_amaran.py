@@ -39,9 +39,24 @@ def test_mesh_packet_round_trip(tmp_path):
     got = []
     mesh.on_status = lambda src, st: got.append((src, st))
     mesh.notify(mesh.access_pdu(2, amaran.t_cct(4300, 650)))
-    assert got == [(amaran.SRC, {"on": False, "mode": "cct", "intensity": 650, "kelvin": 4300, "gm": 0})]
-    first = json.loads((tmp_path / "seq.json").read_text())["seq"]
-    assert amaran._Seq(tmp_path / "seq.json").take() >= first  # never reuses a number after a restart
+    assert got == [(mesh.src, {"on": False, "mode": "cct", "intensity": 650, "kelvin": 4300, "gm": 0})]
+    saved = json.loads((tmp_path / "seq.json").read_text())
+    again = amaran._Seq(tmp_path / "seq.json")
+    assert again.take() >= saved["seq"]  # never reuses a number after a restart
+    assert again.src == mesh.src == saved["src"] and 0x7000 <= mesh.src < 0x7FF0  # this Mac's own sender address
+
+
+def test_keys_copy_for_macs_without_the_amaran_app(tmp_path, monkeypatch):
+    mesh = {"net_key": "00" * 16, "app_key": "11" * 16, "fixtures": [{"name": "Key", "node": 2}]}
+    monkeypatch.setattr(amaran, "KEYS_PATH", tmp_path / "amaran-mesh.json")
+    monkeypatch.setattr(amaran, "_read_db", lambda: mesh)
+    monkeypatch.setattr(amaran, "_db_path", lambda: "amaran.db")
+    assert amaran._mesh_keys() == (bytes(16), b"\x11" * 16)
+    assert (tmp_path / "amaran-mesh.json").stat().st_mode & 0o777 == 0o600
+    monkeypatch.setattr(amaran, "_read_db", lambda: None)  # another Mac: only the copied file
+    monkeypatch.setattr(amaran, "_db_path", lambda: None)
+    assert amaran._mesh_keys() == (bytes(16), b"\x11" * 16)
+    assert amaran.amaran_fixtures() == [{"name": "Key", "node": 2}] and amaran.mesh_source() == "saved copy"
 
 
 def test_config_round_trip(tmp_path):
