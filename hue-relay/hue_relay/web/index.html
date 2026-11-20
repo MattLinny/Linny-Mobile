@@ -125,6 +125,7 @@ main { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 20px
 .node-sub { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .segs { display: flex; gap: 3px; height: 6px; margin: 2px 0; }
 .segs i { flex: 1; border-radius: 3px; background: var(--s3); transition: background 100ms linear; }
+.segs.strip i { background: transparent; }
 .segs i.x { background: repeating-linear-gradient(135deg, rgba(255,69,58,.7) 0 3px, transparent 3px 5px); }
 
 /* ---------- stage ---------- */
@@ -418,7 +419,7 @@ function renderChain(s) {
   let html = `<button class="node" data-open="lightkey">
       <div class="node-head"><span class="node-ic">${ICON.fader}</span><span class="name">Lightkey</span>${ICON.chev}</div>
       <div class="node-big" data-big></div>
-      <div class="segs">${lkFixtures(s).map((f) => `<i data-fx="${f.address}"></i>`).join("")}</div>
+      <div class="segs" data-lk-segs></div>
       <div class="node-sub" data-sub></div></button>`;
   for (const b of s.bridges) {
     html += `<button class="node" data-open="bridge" data-b="${b.index}">
@@ -436,6 +437,32 @@ function fitChain() {
   const fit = Math.max(1, Math.floor((el.clientWidth + 14) / (200 + 14)));
   el.style.setProperty("--cols", Math.min(Math.max(n, 2), fit));
 }
+// One segment per fixture while they stay at least 5 px wide; past that (big patches, narrow cards) a single
+// continuous strip with a colour band per fixture, so it never runs out of room.
+function paintLkSegs(el, fixtures) {
+  if (!el) return;
+  const n = fixtures.length, w = el.clientWidth;
+  const mode = n > 40 || (w && (w - 3 * (n - 1)) / n < 5) ? "strip" : "segs";
+  const shape = `${mode}:${fixtures.map((f) => f.address).join(",")}`;
+  if (el.dataset.shape !== shape) {
+    el.dataset.shape = shape;
+    el.classList.toggle("strip", mode === "strip");
+    el.innerHTML = mode === "strip" ? "<i></i>" : fixtures.map(() => "<i></i>").join("");
+  }
+  const colour = (f) => {
+    const l = f.light, lv = l ? level(l) : 0, [r, g, b] = l ? rgbOf(l) : [0, 0, 0];
+    return lv ? `rgba(${r},${g},${b},${(.35 + .65 * lv).toFixed(2)})` : l ? "" : "rgba(255,255,255,.04)";
+  };
+  if (mode === "segs") {
+    fixtures.forEach((f, i) => { el.children[i].style.background = colour(f); });
+    return;
+  }
+  const stops = fixtures.map((f, i) => {
+    const c = colour(f) || "#27272c";
+    return `${c} ${(i / n * 100).toFixed(2)}% ${((i + 1) / n * 100).toFixed(2)}%`;
+  });
+  el.firstChild.style.background = n ? `linear-gradient(90deg, ${stops.join(", ")})` : "";
+}
 function paintChain(s) {
   const lkNode = document.querySelector('.node[data-open="lightkey"]');
   if (lkNode) {
@@ -444,12 +471,7 @@ function paintChain(s) {
     setHTML(lkNode.querySelector("[data-big]"), esc(t));
     const proto = s.input.sacn ? "sACN" : "Art-Net";
     setHTML(lkNode.querySelector("[data-sub]"), esc(detail || `${s.lightkey ? s.lightkey.name : "No project"} · ${proto} ${s.input.universe}`));
-    for (const f of lkFixtures(s)) {
-      const seg = lkNode.querySelector(`.segs i[data-fx="${f.address}"]`);
-      if (!seg) continue;
-      const l = f.light, lv = l ? level(l) : 0, [r, g, b] = l ? rgbOf(l) : [0, 0, 0];
-      seg.style.background = lv ? `rgba(${r},${g},${b},${(.35 + .65 * lv).toFixed(2)})` : l ? "" : "rgba(255,255,255,.04)";
-    }
+    paintLkSegs(lkNode.querySelector("[data-lk-segs]"), lkFixtures(s));
   }
   for (const b of s.bridges) {
     const node = document.querySelector(`.node[data-open="bridge"][data-b="${b.index}"]`);
