@@ -75,6 +75,62 @@ class Live:
         self._lock = threading.Lock()
         self._rates: tuple[float, dict[int, int], dict[int, float]] = (time.monotonic(), {}, {})
         self._fps: tuple[float, list[int], list[int]] = (time.monotonic(), [], [])
+        self.amaran: list = []                 # AmaranOutput per cfg.amaran entry, started by start_amaran()
+        self.amaran_available: list[dict] = []  # lights in the amaran app (name, node), refreshed by the poller
+
+    # --- amaran lights (Bluetooth) ---
+
+    def _amaran_look(self, i: int):
+        from .amaran import Look, dmx_look
+        if i >= len(self.cfg.amaran):
+            return None
+        a, store = self.cfg.amaran[i], self.store
+        data = store.get(self.cfg.universe)
+        if data is None or a.address + 1 > len(data):
+            return None
+        if store.last_rx is None or time.monotonic() - store.last_rx > self.cfg.signal_timeout_s:
+            return Look(False, 0, a.kelvin_min) if self.cfg.on_signal_loss == "blackout" else None
+        return dmx_look(data[a.address - 1], data[a.address], a.kelvin_min, a.kelvin_max)
+
+    def start_amaran(self, stop: threading.Event) -> None:
+        """One Bluetooth connection per amaran light. Only called when some are configured."""
+        from .amaran import AmaranOutput
+        for i, a in enumerate(self.cfg.amaran):
+            out = AmaranOutput(a.name, a.node, lambda i=i: self._amaran_look(i),
+                               self.cfg_path.with_name("amaran-seq.json"), (a.kelvin_min, a.kelvin_max))
+            self.amaran.append(out)
+            threading.Thread(target=out.run, args=(stop,), daemon=False, name=f"stream-amaran-{a.node}").start()
+
+    def refresh_amaran_available(self) -> None:
+        from .amaran import amaran_fixtures
+        try:
+            self.amaran_available = amaran_fixtures()
+        except Exception:  # noqa: BLE001 - the amaran app's database is optional
+            self.amaran_available = []
+
+    def amaran_add(self, node: int) -> None:
+        self.refresh_amaran_available()
+        fx = next((f for f in self.amaran_available if f["node"] == node), None)
+        if fx is None:
+            raise ValueError("that light isn't in the amaran app")
+        if any(a.node == node for a in self.cfg.amaran):
+            raise ValueError("already added")
+        self.cfg.amaran.append(cfgmod.AmaranConfig(name=fx["name"], node=node, address=self.cfg.next_free_address()))
+        self.restart()
+
+    def amaran_remove(self, i: int) -> None:
+        del self.cfg.amaran[i]
+        self.restart()
+
+    def amaran_patch(self, i: int, address: int) -> None:
+        if not 1 <= address <= 511:
+            raise ValueError("address 1-511")
+        self.cfg.amaran[i].address = address  # the output reads the patch live
+        cfgmod.save(self.cfg, self.cfg_path)
+
+    def amaran_identify(self, i: int) -> None:
+        if i < len(self.amaran):
+            self.amaran[i].identify()
 
     # --- streaming ---
 
@@ -270,6 +326,8 @@ class Live:
             if n % 20 == 0:  # look for new projects every minute
                 self.lk_candidates = lightkey.find_projects()
             self.load_lightkey()  # re-read when the file is saved in Lightkey
+            if n % 3 == 0:
+                self.refresh_amaran_available()
             n += 1
             if stop.wait(3.0):
                 return
@@ -365,6 +423,12 @@ class Live:
                 "area_channels": area_channels,
                 "order_matches": area_channels is None or sorted(area_channels) == sorted(bcfg.channels),
             })
+        amaran = []
+        for i, a in enumerate(cfg.amaran):
+            raw = list(data[a.address - 1:a.address + 1]) if data is not None and a.address + 1 <= len(data) else [0, 0]
+            out = self.amaran[i].snapshot() if i < len(self.amaran) else {"state": "starting"}
+            amaran.append({"index": i, "name": a.name, "node": a.node, "address": a.address,
+                           "kelvin_min": a.kelvin_min, "kelvin_max": a.kelvin_max, "dmx": raw, **out, "lightkey": None})
         lk = None
         if self.lk_project:
             flat = [l for b in bridges for l in b["lights"]]
@@ -378,6 +442,7 @@ class Live:
             unmatched = [{**f, "rgb": list(lk_data[f["address"] - 1:f["address"] + 2])
                           if lk_data is not None and f["address"] + 1 < len(lk_data) else [0, 0, 0]}
                          for f in matched["unmatched"]]
+            unmatched = claim_amaran(amaran, unmatched)
             lk = {"name": self.lk_project["name"], "path": self.lk_project["path"],
                   "universe": uni, "unmatched": unmatched, "issues": matched["issues"]}
         return {
@@ -392,7 +457,21 @@ class Live:
             "lights": cfg.light_count, "channels_needed": cfg.required_addresses(),
             "pairing": {k: v for k, v in self.pairing.items() if k != "started"},
             "bridges": bridges,
+            "amaran": amaran,
+            "amaran_available": [f for f in self.amaran_available if not any(a.node == f["node"] for a in cfg.amaran)],
         }
+
+
+def claim_amaran(amaran: list[dict], unmatched: list[dict]) -> list[dict]:
+    """A Lightkey fixture at an amaran light's address is that light (not a 'fixture without a bulb')."""
+    rest = []
+    for f in unmatched:
+        a = next((a for a in amaran if a["address"] == f["address"]), None)
+        if a is not None and a["lightkey"] is None:
+            a["lightkey"] = {k: f.get(k) for k in ("name", "profile", "x", "y", "footprint")}
+        else:
+            rest.append(f)
+    return rest
 
 
 POWERUP = {"safety": "Warm white", "powerfail": "Recover after power loss", "last_on_state": "Last state",
@@ -510,6 +589,22 @@ def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
                     return self._json({"ok": True})
                 if self.path == "/api/lightkey":
                     live.choose_lightkey(str(body.get("path", "")))
+                    return self._json({"ok": True})
+                if self.path.startswith("/api/amaran-"):
+                    if self.path == "/api/amaran-add":
+                        live.amaran_add(int(body["node"]))
+                        return self._json({"ok": True})
+                    i = int(body["index"])
+                    if not 0 <= i < len(live.cfg.amaran):
+                        raise ValueError("no such amaran light")
+                    if self.path == "/api/amaran-remove":
+                        live.amaran_remove(i)
+                    elif self.path == "/api/amaran-patch":
+                        live.amaran_patch(i, int(body["address"]))
+                    elif self.path == "/api/amaran-identify":
+                        live.amaran_identify(i)
+                    else:
+                        return self._send(404, b"not found", "text/plain")
                     return self._json({"ok": True})
                 if self.path in ("/api/pair", "/api/pair-areas", "/api/add-bridge", "/api/pair-cancel", "/api/input"):
                     if self.path == "/api/pair":

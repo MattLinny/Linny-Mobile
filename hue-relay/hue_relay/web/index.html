@@ -138,6 +138,7 @@ main { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 20px
 .stage .lamp.sel .lbl { fill: var(--text); }
 .stage .ghost text { font: 500 10.5px var(--font); fill: rgba(255,255,255,.38); text-anchor: middle; }
 .stage .halo { mix-blend-mode: screen; }
+.amaran-strip { height: 6px; margin: 2px 0; border-radius: 3px; background: var(--s3); transition: background 100ms linear; }
 
 /* ---------- bulbs ---------- */
 .group { display: flex; flex-direction: column; gap: 12px; }
@@ -304,7 +305,7 @@ details.disc > summary:hover { color: var(--text); }
   <div class="seg" id="seg"><button data-view="stage">Stage</button><button data-view="bulbs">Bulbs</button></div>
   <div class="hd-right">
     <div class="pill" id="status"><span class="dot"></span><span>Connecting</span></div>
-    <button class="btn" id="add-bridge" title="Add Bridge"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span class="add-label">Add Bridge</span></button>
+    <button class="btn" id="add-bridge" title="Add"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span class="add-label">Add</span></button>
   </div>
 </header>
 <div class="layout">
@@ -317,8 +318,8 @@ details.disc > summary:hover { color: var(--text); }
 </div>
 <div class="scrim" id="scrim"></div>
 <div class="overlay" id="pair" hidden>
-  <div class="sheet" role="dialog" aria-label="Add Bridge">
-    <div class="sheet-head"><div class="sheet-title">Add Bridge</div><div class="spacer"></div>
+  <div class="sheet" role="dialog" aria-label="Add">
+    <div class="sheet-head"><div class="sheet-title">Add</div><div class="spacer"></div>
       <button class="icon-btn btn ghost" id="pair-close" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
     <div class="sheet-body" id="pair-body"></div>
   </div>
@@ -336,6 +337,7 @@ const ICON = {
   bulb: `<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-1Z"/></svg>`,
   fader: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3v18M12 3v18M18 3v18"/><rect x="3.5" y="13" width="5" height="4" rx="1.5" fill="currentColor" stroke="none"/><rect x="9.5" y="6" width="5" height="4" rx="1.5" fill="currentColor" stroke="none"/><rect x="15.5" y="10" width="5" height="4" rx="1.5" fill="currentColor" stroke="none"/></svg>`,
   bridge: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3.5" y="3.5" width="17" height="17" rx="5.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg>`,
+  key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="3" width="14" height="12" rx="3.5"/><circle cx="12" cy="9" r="2.6" fill="currentColor" stroke="none"/><path d="M12 15v6M8.5 21h7"/></svg>`,
   chev: `<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`,
   close: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
   warn: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M7.13 2.5a1 1 0 0 1 1.74 0l5.6 9.75A1 1 0 0 1 13.6 13.75H2.4a1 1 0 0 1-.87-1.5L7.13 2.5ZM8 6a.75.75 0 0 0-.75.75v2.5a.75.75 0 0 0 1.5 0v-2.5A.75.75 0 0 0 8 6Zm0 6a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z"/></svg>`,
@@ -376,6 +378,28 @@ const level = (l) => isOn(l) ? Math.max(.15, (l.status.brightness || 0) / 100) :
 const luma = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 // What Lightkey sends (raw DMX rgb, already scaled by its dimmer): full colour and a 0-1 level.
 const dmx = (rgb) => { const m = Math.max(...(rgb || [0])); return m ? { c: rgb.map((v) => Math.round(v * 255 / m)), lv: Math.max(.15, m / 255) } : { c: [0, 0, 0], lv: 0 }; };
+// Colour temperature to a display colour (Tanner Helland's fit), and what an amaran light is doing now.
+function kelvinRGB(k) {
+  const t = k / 100, cl = (v) => Math.round(Math.max(0, Math.min(255, v)));
+  const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;
+  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * (t - 60) ** -0.0755;
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
+  return [cl(r), cl(g), cl(b)];
+}
+function amLook(a) {
+  if (a.state === "connected" && a.sent) return a.sent;
+  const [dim, cct] = a.dmx || [0, 0];
+  return { on: dim > 0, intensity: Math.round(dim * 1000 / 255),
+    kelvin: Math.round((a.kelvin_min + (a.kelvin_max - a.kelvin_min) * cct / 255) / 10) * 10 };
+}
+const amPct = (look) => look.on ? Math.round(look.intensity / 10) : 0;
+const amColour = (look) => { const lv = look.on ? Math.max(.15, look.intensity / 1000) : 0; return { c: kelvinRGB(look.kelvin), lv }; };
+function amaranState(a) {
+  if (a.state === "connected") return a.reachable ? ["ok", "Connected"] : ["warn", "No reply"];
+  if (a.state === "amaran_app") return ["warn", "amaran app open"];
+  if (a.state === "error") return ["bad", "Offline"];
+  return ["warn", a.state === "searching" ? "Searching" : "Connecting"];
+}
 const fixtureLabel = (s, l) => l.lightkey ? l.lightkey.name : s.lightkey ? "—" : `#${l.fixture}`;
 const setHTML = (el, html) => { if (el && el.innerHTML !== html) el.innerHTML = html; };
 const row = (k, v, cls = "") => `<div class="row ${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
@@ -395,7 +419,13 @@ function bridgeState(b) {
   return ["warn", "Connecting"];
 }
 function overall(s) {
-  if (!s.bridges.length) return ["bad", "No bridges"];
+  const am = s.amaran || [], amBad = am.filter((a) => amaranState(a)[0] !== "ok");
+  if (!s.bridges.length && !am.length) return ["bad", "No bridges"];
+  if (!s.bridges.length) {
+    if (amBad.length) return ["warn", amaranState(amBad[0])[1]];
+    const [k, t] = lkState(s);
+    return k === "ok" ? ["ok", "Live"] : ["warn", t === "No signal" ? "Waiting for Lightkey" : t];
+  }
   const down = s.bridges.filter((b) => !(b.fps > 0));
   if (down.length === s.bridges.length) return ["warn", s.bridges.some((b) => b.error) ? "Bridge offline" : "Connecting"];
   if (down.length) return ["warn", `${down.length} of ${s.bridges.length} bridges offline`];
@@ -403,6 +433,7 @@ function overall(s) {
   if (k !== "ok") return ["warn", t === "No signal" ? "Waiting for Lightkey" : t];
   const lost = s.bridges.flatMap((b) => b.lights).filter((l) => l.reachable === false).length;
   if (lost) return ["warn", `Live · ${lost} unreachable`];
+  if (amBad.length) return ["warn", `Live · ${amaranState(amBad[0])[1]}`];
   return ["ok", `Live · ${Math.min(...s.bridges.map((b) => b.fps))} fps`];
 }
 
@@ -410,8 +441,11 @@ function overall(s) {
 // Every fixture in the Lightkey patch (or every relay light without a project), by address.
 function lkFixtures(s) {
   const lights = s.bridges.flatMap((b) => b.lights);
-  if (!s.lightkey || !s.lightkey.universe) return lights.map((l) => ({ address: l.address, bulb: true, rgb: l.rgb }));
-  return [...lights.filter((l) => l.lightkey).map((l) => ({ address: l.address, bulb: true, rgb: l.rgb })),
+  const am = (s.amaran || []).map((a) => { const look = amLook(a), lv = look.on ? look.intensity / 1000 : 0;
+    return { address: a.address, bulb: true, rgb: kelvinRGB(look.kelvin).map((v) => Math.round(v * lv)) }; });
+  if (!s.lightkey || !s.lightkey.universe)
+    return [...lights.map((l) => ({ address: l.address, bulb: true, rgb: l.rgb })), ...am].sort((a, b) => a.address - b.address);
+  return [...lights.filter((l) => l.lightkey).map((l) => ({ address: l.address, bulb: true, rgb: l.rgb })), ...am,
     ...s.lightkey.unmatched.map((f) => ({ address: f.address, bulb: false, rgb: f.rgb }))]
     .sort((a, b) => a.address - b.address);
 }
@@ -428,8 +462,15 @@ function renderChain(s) {
       <div class="segs">${b.lights.map((l) => `<i data-ch="${l.channel}"></i>`).join("")}</div>
       <div class="node-sub">${esc((b.area && b.area.name) || "No area")} · ${b.lights.length} bulb${b.lights.length === 1 ? "" : "s"}</div></button>`;
   }
+  for (const a of s.amaran || []) {
+    html += `<button class="node" data-open="amaran" data-a="${a.index}">
+      <div class="node-head"><span class="node-ic">${ICON.key}</span><span class="name">${esc(a.name)}</span>${ICON.chev}</div>
+      <div class="node-big" data-big></div>
+      <div class="amaran-strip" data-strip></div>
+      <div class="node-sub" data-sub></div></button>`;
+  }
   $("chain").innerHTML = html;
-  $("add-bridge").hidden = !s.bridges.length;
+  $("add-bridge").hidden = !s.bridges.length && !(s.amaran || []).length;
   fitChain();
 }
 function fitChain() {
@@ -472,6 +513,16 @@ function paintChain(s) {
     const proto = s.input.sacn ? "sACN" : "Art-Net";
     setHTML(lkNode.querySelector("[data-sub]"), esc(detail || `${s.lightkey ? s.lightkey.name : "No project"} · ${proto} ${s.input.universe}`));
     paintLkSegs(lkNode.querySelector("[data-lk-segs]"), lkFixtures(s));
+  }
+  for (const a of s.amaran || []) {
+    const node = document.querySelector(`.node[data-open="amaran"][data-a="${a.index}"]`);
+    if (!node) continue;
+    const [k, t] = amaranState(a), look = amLook(a), { c: [r, g, bl], lv } = amColour(look);
+    node.className = `node ${k}${insp && insp.kind === "amaran" && insp.a === a.index ? " sel" : ""}`;
+    setHTML(node.querySelector("[data-big]"), k === "ok" || k === "warn" && a.state === "connected"
+      ? (look.on ? `${amPct(look)}<small>%</small> <small>${look.kelvin} K</small>` : "Off") : esc(t));
+    node.querySelector("[data-strip]").style.background = lv ? `rgba(${r},${g},${bl},${(.35 + .65 * lv).toFixed(2)})` : "";
+    setHTML(node.querySelector("[data-sub]"), esc(`${a.lightkey ? a.lightkey.name + " · " : ""}Address ${a.address}–${a.address + 1}`));
   }
   for (const b of s.bridges) {
     const node = document.querySelector(`.node[data-open="bridge"][data-b="${b.index}"]`);
@@ -583,18 +634,19 @@ function bindDrag() {
 function stagePoints(s) {
   const placed = s.bridges.flatMap((b) => b.lights.filter((l) => l.lightkey && l.lightkey.x != null).map((l) => ({ l, b: b.index })));
   const ghosts = s.lightkey ? s.lightkey.unmatched.filter((f) => f.x != null) : [];
-  return { placed, ghosts };
+  const keys_ = (s.amaran || []).filter((a) => a.lightkey && a.lightkey.x != null);
+  return { placed, ghosts, keys: keys_ };
 }
-const hasStage = (s) => { const p = stagePoints(s); return p.placed.length + p.ghosts.length > 0; };
+const hasStage = (s) => { const p = stagePoints(s); return p.placed.length + p.ghosts.length + p.keys.length > 0; };
 function renderStage(s) {
   const el = $("stage");
-  const { placed, ghosts } = stagePoints(s);
+  const { placed, ghosts, keys: amps } = stagePoints(s);
   const W = Math.round(el.clientWidth) || 900;
   const key = JSON.stringify([W, placed.map((p) => [p.b, p.l.channel, p.l.lightkey.x, p.l.lightkey.y, p.l.lightkey.name]),
-    ghosts.map((f) => [f.x, f.y, f.name])]);
+    ghosts.map((f) => [f.x, f.y, f.name]), amps.map((a) => [a.index, a.lightkey.x, a.lightkey.y, a.lightkey.name])]);
   if (key === keys.stage) return;
   keys.stage = key;
-  const pts = [...placed.map((p) => p.l.lightkey), ...ghosts];
+  const pts = [...placed.map((p) => p.l.lightkey), ...ghosts, ...amps.map((a) => a.lightkey)];
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const maxH = Math.max(260, Math.min(480, window.innerHeight - 300)), pad = 52;
@@ -620,11 +672,30 @@ function renderStage(s) {
       <circle class="ring" r="${(15.5 * sc).toFixed(1)}" fill="none" stroke-width="2" stroke="transparent"/>
       <circle class="core" r="${(10.5 * sc).toFixed(1)}" stroke-width="1"/>
       <text class="lbl" y="${(10.5 * sc + 15).toFixed(1)}">${esc(l.lightkey.name)}</text></g>`).join("")}
+    ${amps.map((a) => { const h = 11 * sc; return `<g class="lamp amaran" data-a="${a.index}" transform="translate(${X(a.lightkey.x)} ${Y(a.lightkey.y)})">
+      <circle class="halo" r="${(30 * sc).toFixed(1)}" filter="url(#glow)" opacity="0"/>
+      <rect class="am-ring" x="${(-h - 5).toFixed(1)}" y="${(-h - 5).toFixed(1)}" width="${(2 * h + 10).toFixed(1)}" height="${(2 * h + 10).toFixed(1)}" rx="${(h * .6 + 4).toFixed(1)}" fill="none" stroke-width="2" stroke="transparent"/>
+      <rect class="core" x="${(-h).toFixed(1)}" y="${(-h).toFixed(1)}" width="${(2 * h).toFixed(1)}" height="${(2 * h).toFixed(1)}" rx="${(h * .6).toFixed(1)}" stroke-width="1"/>
+      <text class="lbl" y="${(h + 15).toFixed(1)}">${esc(a.lightkey.name)}</text></g>`; }).join("")}
   </svg>`;
 }
 // The stage shows what Lightkey sends to every fixture. A red dashed edge: it isn't reaching that bulb
 // (bulb unreachable or its bridge not streaming). A white dashed edge: no bulb, Lightkey only.
 function paintStage(s) {
+  for (const a of s.amaran || []) {
+    const g = document.querySelector(`#stage .amaran[data-a="${a.index}"]`);
+    if (!g) continue;
+    const { c: [r, gg, bl], lv } = amColour(amLook(a)), down = amaranState(a)[0] !== "ok";
+    const sel = insp && insp.kind === "amaran" && insp.a === a.index;
+    g.querySelector(".halo").setAttribute("opacity", (lv * .9).toFixed(2));
+    g.querySelector(".halo").setAttribute("fill", lv ? `rgb(${r},${gg},${bl})` : "none");
+    const core = g.querySelector(".core");
+    core.setAttribute("fill", lv ? `rgb(${r},${gg},${bl})` : "#1c1c20");
+    core.setAttribute("stroke", down ? "#ff453a" : lv ? "rgba(255,255,255,.35)" : "rgba(255,255,255,.16)");
+    core.setAttribute("stroke-dasharray", down ? "3 2" : "none");
+    g.querySelector(".am-ring").setAttribute("stroke", a.identifying ? "#fff" : sel ? "#0a84ff" : "transparent");
+    g.classList.toggle("sel", !!sel);
+  }
   for (const f of (s.lightkey ? s.lightkey.unmatched : [])) {
     const g = document.querySelector(`#stage .ghost[data-fx="${f.address}"]`);
     if (!g) continue;
@@ -667,6 +738,7 @@ function renderInsp(s) {
   if (insp && insp.kind === "bulb") [key, html] = bulbInsp(s);
   else if (insp && insp.kind === "lightkey") [key, html] = lightkeyInsp(s);
   else if (insp && insp.kind === "bridge") [key, html] = bridgeInsp(s);
+  else if (insp && insp.kind === "amaran") [key, html] = amaranInsp(s);
   if (key === null) { insp = null; el.hidden = true; document.body.classList.remove("insp-open"); keys.insp = ""; return; }
   el.hidden = false; document.body.classList.add("insp-open");
   const editing = el.contains(document.activeElement) && document.activeElement.matches("input, select");
@@ -724,12 +796,15 @@ function lightkeyInsp(s) {
   const matched = all.filter((l) => l.lightkey).length;
   const key = JSON.stringify(["lk", cands, s.lightkey_choice, lk && lk.path, lk && lk.universe, lk && lk.issues,
     lk && lk.unmatched.map((f) => f.name), s.lightkey_error, s.input.universe, s.input.first_address, s.input.sacn, s.input.artnet,
-    all.map((l) => [l.fixture, l.address, lightName(l), l.lightkey && l.lightkey.name])]);
+    all.map((l) => [l.fixture, l.address, lightName(l), l.lightkey && l.lightkey.name]),
+    (s.amaran || []).map((a) => [a.name, a.address, a.lightkey && a.lightkey.name])]);
   const proto = [s.input.sacn && "sACN", s.input.artnet && "Art-Net"].filter(Boolean).join(" + ") || "—";
   const issues = [s.lightkey_error, ...(lk ? lk.issues : [])].filter(Boolean);
   const patch = `<div class="grp"><div class="prow head"><span></span><span>Fixture</span><span class="pa">Addr</span><span>Bulb</span></div>
     ${all.map((l) => `<div class="prow${l.address + 2 > 512 ? " over" : ""}"><span class="sw" data-sw="${l.fixture}"></span>
       <span>${esc(fixtureLabel(s, l))}</span><span class="pa">${l.address}</span><span class="pn">${esc(lightName(l))}</span></div>`).join("")}
+    ${(s.amaran || []).map((a) => `<div class="prow"><span class="sw" data-sw-am="${a.index}"></span>
+      <span>${esc(a.lightkey ? a.lightkey.name : "—")}</span><span class="pa">${a.address}</span><span class="pn">${esc(a.name)}</span></div>`).join("")}
     <div class="row btn-row"><button class="btn small" id="i-copy">Copy</button></div></div>`;
   const html = `<div class="hero" id="lk-hero"><div class="hero-glow" id="hero-glow"></div>
       <span class="node-ic">${ICON.fader}</span>
@@ -749,7 +824,7 @@ function lightkeyInsp(s) {
         ${row("Receiving", `<span id="i-rate">—</span>`)}
         <div class="row btn-row" id="in-apply-row" hidden><button class="btn small ghost" id="in-revert">Revert</button><button class="btn small primary" id="in-apply">Apply</button></div>
       </div></div>
-      ${all.length ? `<div>${disc("patch", "Patch", patch, all.length)}</div>` : ""}
+      ${all.length + (s.amaran || []).length ? `<div>${disc("patch", "Patch", patch, all.length + (s.amaran || []).length)}</div>` : ""}
       ${lk && lk.unmatched.length ? `<div>${disc("nobulb", "Fixtures without a bulb", `<div class="grp"><div class="chips">${
         lk.unmatched.map((f) => `<span class="chip"><b>${esc(f.name)}</b>${f.address}</span>`).join("")}</div></div>`, lk.unmatched.length)}</div>` : ""}
     </div>`;
@@ -786,6 +861,35 @@ function bridgeInsp(s) {
       <div>${disc("bridge", "Bridge", `<div class="grp">${row("IP address", esc(b.ip))}${row("Model", esc(b.model || "—"))}
         ${row("Zigbee channel", esc(b.zigbee_channel ?? "—"))}${row("Firmware", esc(b.firmware || "—"))}</div>`)}</div>
       <button class="btn wide danger" id="i-remove">Remove Bridge</button>
+    </div>`;
+  return [key, html];
+}
+
+function amaranInsp(s) {
+  const a = (s.amaran || [])[insp.a];
+  if (!a) return [null, ""];
+  const key = JSON.stringify(["amaran", insp, a.name, a.address, a.kelvin_min, a.kelvin_max, a.state, a.error,
+    a.lightkey && a.lightkey.name, s.input.universe, !!s.lightkey]);
+  const proto = s.input.sacn ? "sACN" : "Art-Net";
+  const html = `<div class="hero"><div class="hero-glow" id="hero-glow"></div>
+      <span class="node-ic">${ICON.key}</span>
+      <button class="icon-btn close" data-close aria-label="Close">${ICON.close}</button>
+      <div class="hero-title">${esc(a.name)}</div><div class="hero-sub" id="i-am-sub"></div></div>
+    <div class="ibody">
+      ${a.error ? `<div class="banner${a.state === "error" ? " bad" : ""}">${ICON.warn}<span>${esc(a.error)}</span></div>` : ""}
+      <div class="stat-row"><div class="big" id="i-val"></div><div class="stat-k" id="i-state"></div><span class="spacer"></span>
+        <button class="btn" id="i-am-flash">Flash</button></div>
+      <div><div class="gtitle">Patch</div><div class="grp">
+        ${s.lightkey ? row("Lightkey", a.lightkey ? esc(`${a.lightkey.name} · ${a.lightkey.profile || "Fixture"}`) : `<span style="color:var(--amber)">Not patched</span>`) : ""}
+        ${row("Address", `<input class="field num" id="am-address" type="number" min="1" max="511" value="${a.address}">`)}
+        ${row("Universe", esc(`${proto} ${s.input.universe}`))}
+        ${row(`Channel ${a.address}`, "Dimmer")}
+        ${row(`Channel ${a.address + 1}`, esc(`Colour temperature · ${a.kelvin_min}–${a.kelvin_max} K`))}
+        <div class="row btn-row" id="am-apply-row" hidden><button class="btn small primary" id="am-apply">Apply</button></div></div></div>
+      <div>${disc("amconn", "Bluetooth", `<div class="grp">${row("Status", `<span id="i-am-status">—</span>`)}
+        ${row("Signal", `<span id="i-am-rssi">—</span>`)}${row("Reply", `<span id="i-am-reply">—</span>`)}
+        ${row("Light reports", `<span id="i-am-rep">—</span>`)}${row("Mesh node", esc(a.node))}</div>`)}</div>
+      <button class="btn wide danger" id="i-am-remove">Remove Light</button>
     </div>`;
   return [key, html];
 }
@@ -829,6 +933,29 @@ function bindInsp(s) {
       }
       clearTimeout(timer);
       run(api("/api/remove-bridge", { bridge: bi }).then(() => { closeInsp(); toast("Bridge removed"); }));
+    });
+  }
+  const amFlash = $("i-am-flash");
+  if (amFlash) amFlash.addEventListener("click", () => run(api("/api/amaran-identify", { index: insp.a })));
+  const amAddr = $("am-address");
+  if (amAddr) {
+    const ai = insp.a, apply = () => run(api("/api/amaran-patch", { index: ai, address: +amAddr.value })
+      .then(() => { amAddr.defaultValue = amAddr.value; $("am-apply-row").hidden = true; toast("Saved"); }));
+    amAddr.addEventListener("input", () => { $("am-apply-row").hidden = amAddr.value === amAddr.defaultValue; });
+    amAddr.addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); if (e.key === "Escape") { amAddr.value = amAddr.defaultValue; amAddr.blur(); $("am-apply-row").hidden = true; } });
+    $("am-apply").addEventListener("click", apply);
+  }
+  const amRm = $("i-am-remove");
+  if (amRm) {
+    let timer;
+    amRm.addEventListener("click", () => {
+      if (!amRm.classList.contains("armed")) {
+        amRm.classList.add("armed"); amRm.textContent = "Confirm Remove";
+        timer = setTimeout(() => { amRm.classList.remove("armed"); amRm.textContent = "Remove Light"; }, 4000);
+        return;
+      }
+      clearTimeout(timer);
+      run(api("/api/amaran-remove", { index: insp.a }).then(() => { closeInsp(); toast("Light removed"); }));
     });
   }
   const lks = $("lk-select");
@@ -885,6 +1012,29 @@ function paintInsp(s) {
       const sw = document.querySelector(`#insp [data-sw="${l.fixture}"]`);
       if (sw) { const [r, g, b] = rgbOf(l), lv = level(l); sw.style.background = lv ? `rgba(${r},${g},${b},${(.35 + .65 * lv).toFixed(2)})` : ""; }
     }
+    for (const a of s.amaran || []) {
+      const sw = document.querySelector(`#insp [data-sw-am="${a.index}"]`);
+      if (sw) { const { c: [r, g, b], lv } = amColour(amLook(a)); sw.style.background = lv ? `rgba(${r},${g},${b},${(.35 + .65 * lv).toFixed(2)})` : ""; }
+    }
+  } else if (insp.kind === "amaran") {
+    const a = (s.amaran || [])[insp.a];
+    if (!a) return;
+    const [k, t] = amaranState(a), look = amLook(a), { c: [r, g, b], lv } = amColour(look);
+    if (glow) glow.style.background = lv
+      ? `radial-gradient(130% 120% at 15% 0%, rgba(${r},${g},${b},${(.95 * lv).toFixed(2)}) 0%, rgba(${r},${g},${b},${(.4 * lv).toFixed(2)}) 50%, rgba(${r},${g},${b},${(.08 * lv).toFixed(2)}) 100%)`
+      : `radial-gradient(120% 120% at 100% 0%, rgba(${TINT[k]},.22), transparent 60%)`;
+    const ic = document.querySelector("#insp .hero .node-ic");
+    if (ic) { ic.style.background = `rgba(${TINT[k]},.16)`; ic.style.color = `rgb(${TINT[k]})`; }
+    setHTML($("i-am-sub"), esc(`${t} · amaran`));
+    const v = $("i-val");
+    if (v) { setHTML(v, look.on ? `${amPct(look)}<small>%</small>` : "Off"); v.classList.toggle("txt", !look.on); }
+    setHTML($("i-state"), look.on ? esc(`${look.kelvin} K`) : "");
+    const f = $("i-am-flash"); if (f) f.disabled = !!a.identifying || a.state !== "connected";
+    setHTML($("i-am-status"), esc(t));
+    setHTML($("i-am-rssi"), a.rssi != null ? `${a.rssi} dBm` : "—");
+    setHTML($("i-am-reply"), a.reply_ms != null ? `${a.reply_ms} ms` : "—");
+    const rep_ = a.reported;
+    setHTML($("i-am-rep"), rep_ ? esc(rep_.on ? (rep_.mode === "cct" ? `${Math.round(rep_.intensity / 10)}% · ${rep_.kelvin} K` : `${Math.round(rep_.intensity / 10)}% · colour`) : "Off") : "—");
   } else if (insp.kind === "bridge") {
     const b = s.bridges[insp.b];
     if (!b) return;
@@ -899,7 +1049,8 @@ function paintInsp(s) {
 async function copyPatch() {
   if (!state) return;
   const rows = state.bridges.flatMap((b) => b.lights).map((l) =>
-    `${fixtureLabel(state, l)}\tU${state.input.universe}\t${l.address}\t${lightName(l)}`);
+    `${fixtureLabel(state, l)}\tU${state.input.universe}\t${l.address}\t${lightName(l)}`)
+    .concat((state.amaran || []).map((a) => `${a.lightkey ? a.lightkey.name : "—"}\tU${state.input.universe}\t${a.address}\t${a.name} (dimmer, CCT)`));
   const text = ["Fixture\tUniverse\tAddress\tBulb", ...rows].join("\n");
   try { await navigator.clipboard.writeText(text); }
   catch {
@@ -911,7 +1062,7 @@ async function copyPatch() {
 
 // ---------- main loop ----------
 function mainKey(s) {
-  return JSON.stringify([s.demo, s.can_switch, reorder, s.lightkey && s.lightkey.unmatched.map((f) => f.address), s.bridges.map((b) => [b.ip, b.name, b.error, b.order_matches, b.area && b.area.name,
+  return JSON.stringify([s.demo, s.can_switch, reorder, (s.amaran || []).map((a) => [a.index, a.name]), s.lightkey && s.lightkey.unmatched.map((f) => f.address), s.bridges.map((b) => [b.ip, b.name, b.error, b.order_matches, b.area && b.area.name,
     b.lights.map((l) => [l.channel, l.names, l.lightkey && l.lightkey.name])])]);
 }
 function paintAll(s) {
@@ -962,7 +1113,10 @@ async function tick() {
 document.addEventListener("click", (e) => {
   const t = e.target;
   const open = t.closest("[data-open]");
-  if (open) return openInsp(open.dataset.open === "lightkey" ? { kind: "lightkey" } : { kind: "bridge", b: +open.dataset.b });
+  if (open) return openInsp(open.dataset.open === "lightkey" ? { kind: "lightkey" }
+    : open.dataset.open === "amaran" ? { kind: "amaran", a: +open.dataset.a } : { kind: "bridge", b: +open.dataset.b });
+  const amLamp = t.closest("#stage .amaran");
+  if (amLamp) return openInsp({ kind: "amaran", a: +amLamp.dataset.a });
   const tile = t.closest(".tile");
   if (tile && !tile.closest(".reordering")) return openInsp({ kind: "bulb", b: +tile.dataset.b, ch: +tile.dataset.ch });
   if (t.closest("#stage .ghost")) return openInsp({ kind: "lightkey" });
@@ -1036,7 +1190,8 @@ function paintPair() {
     const prog = $("pair-prog"); if (prog) prog.setAttribute("stroke-dashoffset", (C * (1 - left / 45)).toFixed(1));
     return;
   }
-  const key = JSON.stringify([step, p.ip, p.areas, p.error, pairUI.found, pairUI.area, pairUI.error]);
+  const avail = (state && state.amaran_available) || [];
+  const key = JSON.stringify([step, p.ip, p.areas, p.error, pairUI.found, pairUI.area, pairUI.error, avail]);
   if (pairUI.view === key) return;
   if (body.contains(document.activeElement) && document.activeElement.matches("input")) return;
   pairUI.view = key;
@@ -1069,10 +1224,15 @@ function paintPair() {
           ${f.paired ? `<span class="rsub">Added</span>` : `<button class="btn small primary" data-pair="${esc(f.ip)}">Pair</button>`}</div>`).join("")}</div>`
       : `<div class="grp"><div class="row"><span class="k">No bridges found</span></div></div>`;
   const err = step === "error" ? p.error : pairUI.error;
-  body.innerHTML = `<div class="gtitle">On this network</div>${list}
+  body.innerHTML = `<div class="gtitle">Hue bridges</div>${list}
     <div class="manual"><input class="field" id="pair-ip" placeholder="IP address" spellcheck="false" autocomplete="off">
       <button class="btn" id="pair-manual">Pair</button></div>
-    ${err ? `<div class="err-text">${esc(err)}</div>` : ""}`;
+    ${err ? `<div class="err-text">${esc(err)}</div>` : ""}
+    ${avail.length ? `<div class="gtitle" style="margin-top:20px">amaran app</div><div class="grp">${avail.map((f) =>
+      `<div class="row"><div class="rname">${esc(f.name)}</div><span class="spacer"></span>
+        <button class="btn small primary" data-am-add="${f.node}">Add</button></div>`).join("")}</div>` : ""}`;
+  body.querySelectorAll("[data-am-add]").forEach((b) => b.addEventListener("click", () =>
+    run(api("/api/amaran-add", { node: +b.dataset.amAdd }).then(() => { closePair(); toast("Light added"); }))));
   body.querySelectorAll("[data-pair]").forEach((b) => b.addEventListener("click", () => pairWith(b.dataset.pair)));
   const go = () => { const v = $("pair-ip").value.trim(); if (v) pairWith(v); };
   $("pair-manual").addEventListener("click", go);

@@ -162,7 +162,7 @@ def cmd_run(args) -> None:
         cfgmod.save(cfgmod.Config(artnet=False, sacn=True, sacn_universes=[1], universe=1), args.config)
     cfg = cfgmod.load(args.config)
     cfg.bridges = [b for b in cfg.bridges if b.ready]
-    if not cfg.bridges and not args.dashboard_port:
+    if not cfg.bridges and not cfg.amaran and not args.dashboard_port:
         sys.exit("Config is missing bridge details - run `hue-relay init` first.")
     store, mappings = DmxStore(), cfg.mappings()
     if cfg.required_addresses() > 512:
@@ -178,10 +178,13 @@ def cmd_run(args) -> None:
                 log.warning("receiving universe(s) %s but mapping uses universe %d", seen, cfg.universe)
     threading.Thread(target=report, daemon=True).start()
 
-    log.info("relaying DMX universe %d (%d lights) to %d bridge(s)", cfg.universe, cfg.light_count, len(cfg.bridges))
+    log.info("relaying DMX universe %d (%d lights) to %d bridge(s), %d amaran light(s)", cfg.universe,
+             cfg.light_count, len(cfg.bridges), len(cfg.amaran))
     live = dashboard.Live(cfg, args.config, store, stop)
     streamers = _stream_all(cfg, [(lambda i=i: live.frame(i)) for i in range(len(mappings))], stop)
     live.streamers = streamers
+    if cfg.amaran:  # only touch Bluetooth when an amaran light is set up
+        live.start_amaran(stop)
     if args.dashboard_port:
         threading.Thread(target=live.poll_bridges, args=(stop,), daemon=True).start()
         threading.Thread(target=live.poll_lightkey, args=(stop,), daemon=True).start()

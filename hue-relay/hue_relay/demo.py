@@ -25,6 +25,9 @@ BRIDGES = [("Stage Left", "10.0.0.201", "Stage Left", 10, "Left"),
            ("Balcony", "10.0.0.203", "Balcony", 6, "Balcony")]
 PRODUCTS = [("Hue color lamp", "LCA001", "C", 1.0), ("Hue Essential lamp", "LCA017", "C", 2.0)]
 SCENE_S, FADE_S = 12.0, 2.5
+# The amaran key light per scene: kelvin, level 0-1.
+KEY_LOOKS = [(5600, 0.8), (3200, 0.55), (4300, 0.65), (3600, 0.7)]
+AMARAN_APP = [{"name": "Key Light", "node": 2}, {"name": "Back Light", "node": 4}]
 
 
 def _stage_plan() -> list[dict]:
@@ -34,6 +37,8 @@ def _stage_plan() -> list[dict]:
         row, col = divmod(n, 8)
         out.append({"name": f"B{n + 1}", "profile": "Hue Bulb", "manufacturer": "Demo", "address": 1 + 3 * n,
                     "footprint": 3, "x": -210.0 + 60 * col, "y": 100.0 - 100 * row})
+    out.append({"name": "Key", "profile": "amaran 200x S", "manufacturer": "Demo", "address": 73,
+                "footprint": 2, "x": 0.0, "y": -150.0})
     return out
 
 
@@ -69,6 +74,8 @@ class DemoLive:
         self._identify: dict[tuple[int, int], float] = {}
         self._lock = threading.Lock()
         self.bridges: list[dict] = []
+        self.amaran = [{"name": "Key Light", "node": 2, "address": 73, "kelvin_min": 2700, "kelvin_max": 6500}]
+        self._amaran_identify: dict[int, float] = {}
         for tpl in BRIDGES[:2]:
             self._add(tpl)
 
@@ -76,7 +83,8 @@ class DemoLive:
 
     @property
     def cfg(self) -> SimpleNamespace:
-        return SimpleNamespace(bridges=[SimpleNamespace(channels=list(b["channels"])) for b in self.bridges])
+        return SimpleNamespace(bridges=[SimpleNamespace(channels=list(b["channels"])) for b in self.bridges],
+                               amaran=list(self.amaran))
 
     @property
     def info(self) -> list[dict]:
@@ -165,6 +173,24 @@ class DemoLive:
     def choose_lightkey(self, path: str) -> None:
         pass
 
+    def amaran_add(self, node: int) -> None:
+        fx = next((f for f in AMARAN_APP if f["node"] == node), None)
+        if fx is None or any(a["node"] == node for a in self.amaran):
+            raise ValueError("already added")
+        address = max([3 * sum(len(b["channels"]) for b in self.bridges) + 1] + [a["address"] + 2 for a in self.amaran])
+        self.amaran.append({**fx, "address": address, "kelvin_min": 2700, "kelvin_max": 6500})
+
+    def amaran_remove(self, i: int) -> None:
+        del self.amaran[i]
+
+    def amaran_patch(self, i: int, address: int) -> None:
+        if not 1 <= address <= 511:
+            raise ValueError("address 1-511")
+        self.amaran[i]["address"] = address
+
+    def amaran_identify(self, i: int) -> None:
+        self._amaran_identify[i] = time.monotonic() + 3
+
     def switch_mode(self, demo: bool) -> None:
         if demo:
             return
@@ -227,8 +253,21 @@ class DemoLive:
         matched = lightkey.match(project, self.universe, flat)
         for l in flat:
             l["lightkey"] = matched["lights"].get(l["fixture"])
+        amaran = []
+        for i, a in enumerate(self.amaran):
+            (k1, v1), (k0, v0) = KEY_LOOKS[k % 4], KEY_LOOKS[(k - 1) % 4]
+            kelvin, level = round((k0 + (k1 - k0) * mix) / 10) * 10, v0 + (v1 - v0) * mix
+            if self._amaran_identify.get(i, 0) > now:
+                kelvin, level = 5600, (1.0 if int(now * 4) % 2 == 0 else 0.03)
+            dim = round(level * 255)
+            cct = round((kelvin - a["kelvin_min"]) * 255 / (a["kelvin_max"] - a["kelvin_min"]))
+            look = {"on": dim > 0, "intensity": round(dim * 1000 / 255), "kelvin": kelvin}
+            amaran.append({"index": i, **a, "dmx": [dim, cct], "state": "connected", "error": None, "rssi": -52,
+                           "reply_ms": 88, "reachable": True, "identifying": self._amaran_identify.get(i, 0) > now,
+                           "sent": look, "reported": {**look, "mode": "cct", "gm": 0}, "lightkey": None})
+        from .dashboard import claim_amaran
         unmatched = []
-        for f in matched["unmatched"]:  # the show plays on fixtures without a bulb too
+        for f in claim_amaran(amaran, matched["unmatched"]):  # the show plays on fixtures without a bulb too
             x, y = (f["x"] + 210) / 420, (f["y"] + 100) / 200
             n = (f["address"] - 1) // 3
             (c1, l1), (c0, l0) = _scene(k, t, n, total, x, y), _scene(k - 1, t, n, total, x, y)
@@ -244,6 +283,8 @@ class DemoLive:
                       "dmx_age": 0.0, "universes": {str(self.universe): 44}},
             "lights": total, "channels_needed": 3 * total,
             "pairing": dict(self.pairing), "bridges": bridges,
+            "amaran": amaran,
+            "amaran_available": [f for f in AMARAN_APP if not any(a["node"] == f["node"] for a in self.amaran)],
         }
 
     def status_line(self) -> dict:

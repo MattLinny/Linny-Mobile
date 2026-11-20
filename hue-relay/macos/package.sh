@@ -19,6 +19,7 @@ echo "1/5 Bundling the relay (PyInstaller)"
 "$PY/pyinstaller" --noconfirm --clean --log-level ERROR --onedir --name hue-relay \
   --distpath "$BUILD/relay" --workpath "$BUILD/work" --specpath "$BUILD" --paths "$PROJECT" \
   --add-data "$PROJECT/hue_relay/web:hue_relay/web" --collect-data certifi \
+  --collect-submodules bleak --hidden-import CoreBluetooth --hidden-import Foundation --hidden-import libdispatch \
   "$HERE/relay_entry.py"
 
 echo "2/5 Compiling the app"
@@ -54,6 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHumanReadableCopyright</key><string>Streams Lightkey to Philips Hue</string>
   <key>NSLocalNetworkUsageDescription</key><string>Hue Relay receives Lightkey's DMX and streams it to your Hue Bridges.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Hue Relay drives your amaran lights over Bluetooth.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
 </plist>

@@ -32,8 +32,19 @@ class BridgeConfig:
 
 
 @dataclass
+class AmaranConfig:
+    """An amaran light (added in the amaran app), patched in Lightkey as dimmer + colour temperature."""
+    name: str = ""
+    node: int = 0            # its mesh address in the amaran app
+    address: int = 1         # first DMX address, on the relay's universe
+    kelvin_min: int = 2700   # colour temperature at channel 2 = 0
+    kelvin_max: int = 6500   # ... and at 255
+
+
+@dataclass
 class Config:
     bridges: list[BridgeConfig] = field(default_factory=list)
+    amaran: list[AmaranConfig] = field(default_factory=list)
     artnet: bool = True
     artnet_bind: str = "0.0.0.0"
     sacn: bool = False
@@ -65,6 +76,10 @@ class Config:
     def required_addresses(self) -> int:
         return self.first_address - 1 + 3 * self.light_count
 
+    def next_free_address(self) -> int:
+        """First address after the Hue lights and any amaran lights."""
+        return max([self.required_addresses() + 1] + [a.address + 2 for a in self.amaran])
+
 
 def load(path: Path) -> Config:
     with open(path, "rb") as f:
@@ -89,6 +104,9 @@ def load(path: Path) -> Config:
         signal_timeout_s=out.get("signal_timeout_s", 5.0), on_signal_loss=out.get("on_signal_loss", "hold"),
         universe=mapping.get("universe", 0), first_address=mapping.get("first_address", 1),
         lightkey_project=raw.get("lightkey", {}).get("project", ""),
+        amaran=[AmaranConfig(name=a.get("name", ""), node=int(a.get("node", 0)), address=int(a.get("address", 1)),
+                             kelvin_min=int(a.get("kelvin_min", 2700)), kelvin_max=int(a.get("kelvin_max", 6500)))
+                for a in raw.get("amaran", [])],
     )
     if cfg.on_signal_loss not in ("hold", "blackout"):
         raise ValueError("output.on_signal_loss must be 'hold' or 'blackout'")
@@ -130,6 +148,16 @@ def save(cfg: Config, path: Path) -> None:
             f'client_key = "{b.client_key}"',
             f'area_id = "{b.area_id}"',
             f"channels = {b.channels}",
+        ]
+    for a in cfg.amaran:
+        lines += [
+            "",
+            "[[amaran]]  # dimmer at address, colour temperature at address + 1",
+            f"name = {json.dumps(a.name)}",
+            f"node = {a.node}",
+            f"address = {a.address}",
+            f"kelvin_min = {a.kelvin_min}",
+            f"kelvin_max = {a.kelvin_max}",
         ]
     lines.append("")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # holds the bridge keys

@@ -22,6 +22,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Hue Relay streams Lightkey's colors to your Hue Bridge.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Hue Relay drives your amaran lights over Bluetooth.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>HRProjectDir</key><string>$PROJECT</string>
 </dict>

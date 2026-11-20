@@ -79,6 +79,21 @@ goes back to the real lights; the app always starts on the real lights. From Ter
 It only listens on 127.0.0.1. `--dashboard-port 0` turns it off. Last known bridge details are kept in
 `hue-relay.cache.json` so names still show while a bridge is offline.
 
+## amaran lights (Bluetooth)
+
+An amaran light added in the **amaran Desktop** app can be driven from Lightkey as an extra fixture.
+
+1. Add the light in the amaran app, then quit the amaran app: only one app can hold the light's Bluetooth link.
+2. Dashboard: **Add**, then the light under "amaran app". It gets the next free address on the relay's universe;
+   change it in the light's inspector.
+3. Lightkey: patch a 2-channel fixture there: **dimmer** (0 = off), then **colour temperature** (0 = 2700 K,
+   255 = 6500 K).
+
+The first time, macOS asks to let Hue Relay use Bluetooth. The mesh keys are read from the amaran app's database
+on this Mac when the relay connects; they are not copied into `hue-relay.toml`. Changes are sent up to ~15 times a
+second (the newest value wins), so it suits a key or fill light, not fast chases. Connecting takes about 15 seconds
+after the relay starts. `tools/amaran_test.py` drives the light directly from Terminal for checking a setup.
+
 ## Compare against Lightkey's built-in Hue output
 
 `hue-relay test flash --hz 2` snaps all bulbs on/off together; `test chase` and `test colors` also exist.
