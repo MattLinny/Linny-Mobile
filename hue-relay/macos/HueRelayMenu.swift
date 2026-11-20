@@ -383,8 +383,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
                                backing: .buffered, defer: false)
             win.title = "Hue Relay"
             win.titlebarAppearsTransparent = true
+            win.titleVisibility = .hidden  // the page's own toolbar shows the name
             win.appearance = NSAppearance(named: .darkAqua)
-            win.backgroundColor = NSColor(red: 0.047, green: 0.051, blue: 0.059, alpha: 1)
+            win.backgroundColor = NSColor(red: 0.039, green: 0.039, blue: 0.047, alpha: 1)
             win.minSize = NSSize(width: 720, height: 480)
             win.isReleasedWhenClosed = false
             win.contentView = web
