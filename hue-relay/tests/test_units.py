@@ -214,14 +214,17 @@ def test_dimmer_rgb_ct_layout():
     from hue_relay.mapping import Mapping, display_rgb
     store = DmxStore()
     data = bytearray(512)
-    data[0:6] = bytes([0x80, 0x00, 255, 128, 0, 0])   # half dimmer, orange, CT 0 = use the colour
-    data[6:12] = bytes([0xFF, 0xFF, 255, 0, 0, 255])  # full, CT 255 = 6500 K white (colour ignored)
+    data[0:6] = bytes([0x80, 0x00, 0, 85, 255, 0])      # half dimmer, Lightkey's blue, temperature 0 (2000 K)
+    data[6:12] = bytes([0xFF, 0xFF, 255, 255, 255, 0])  # full white at 2000 K: warm
+    data[12:18] = bytes([0xFF, 0xFF, 255, 255, 255, 255])  # full white at 6500 K: near neutral
     store.update(1, bytes(data))
-    out = Mapping(universe=1, channels=(0, 1), layout="dim_rgb_ct").frame(store)
-    assert out[0] == (round(65535 * 0x8000 / 65535), round(65535 * 0x8000 / 65535 * 128 / 255), 0)
+    out = Mapping(universe=1, channels=(0, 1, 2), layout="dim_rgb_ct").frame(store)
+    half = 0x8000 / 65535
+    assert out[0] == (0, round(65535 * half * 85 / 255), round(65535 * half))  # a saturated colour ignores temperature
     r, g, b = out[1]
-    assert min(r, g, b) > 55000  # near-white
-    assert display_rgb(bytes(data), 1, "dim_rgb_ct") == [128, 64, 0]
+    assert r == 65535 and b < g < r * 0.7  # amber
+    assert min(out[2]) > 60000
+    assert display_rgb(bytes(data), 1, "dim_rgb_ct") == [0, 43, 128]
 
 
 def test_old_channels_per_light_setting_still_loads(tmp_path):

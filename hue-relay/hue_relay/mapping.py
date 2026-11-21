@@ -13,7 +13,7 @@ Color16 = tuple[int, int, int]
 # How each bulb is patched in Lightkey: name -> DMX channels per bulb.
 #   rgb         R, G, B
 #   rgb16       R, R fine, G, G fine, B, B fine
-#   dim_rgb_ct  Dimmer, Dimmer fine, R, G, B, Colour temperature (0 = use RGB; 1-255 = white, 2000-6500 K)
+#   dim_rgb_ct  Dimmer, Dimmer fine, R, G, B, Colour temperature (0-255 = 2000-6500 K, for the white part of the colour)
 LAYOUTS = {"rgb": 3, "rgb16": 6, "dim_rgb_ct": 6}
 CT_MIN_K, CT_MAX_K = 2000, 6500
 
@@ -30,7 +30,7 @@ def kelvin_rgb(kelvin: float) -> tuple[float, float, float]:
 
 
 def ct_kelvin(value: int) -> float:
-    return CT_MIN_K + (CT_MAX_K - CT_MIN_K) * (value - 1) / 254
+    return CT_MIN_K + (CT_MAX_K - CT_MIN_K) * value / 255
 
 
 def decode(data: bytes, base: int, layout: str) -> tuple[float, float, float]:
@@ -38,10 +38,14 @@ def decode(data: bytes, base: int, layout: str) -> tuple[float, float, float]:
     if layout == "rgb16":
         return tuple(((data[base + k] << 8) | data[base + k + 1]) / 65535 for k in (0, 2, 4))
     if layout == "dim_rgb_ct":
+        # Lightkey sets the colour and the temperature independently (a "Color filter" channel it never mixes
+        # into RGB). The white part of the colour, min(R, G, B), takes that temperature; the rest stays as is,
+        # so saturated colours are untouched and R=G=B gives a tuneable white.
         dim = ((data[base] << 8) | data[base + 1]) / 65535
-        ct = data[base + 5]
-        colour = kelvin_rgb(ct_kelvin(ct)) if ct else (data[base + 2] / 255, data[base + 3] / 255, data[base + 4] / 255)
-        return tuple(c * dim for c in colour)
+        rgb = [data[base + 2] / 255, data[base + 3] / 255, data[base + 4] / 255]
+        w = min(rgb)
+        tint = kelvin_rgb(ct_kelvin(data[base + 5]))
+        return tuple((c - w + w * t) * dim for c, t in zip(rgb, tint))
     return data[base] / 255, data[base + 1] / 255, data[base + 2] / 255
 
 

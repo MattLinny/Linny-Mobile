@@ -34,8 +34,9 @@ inactive). Both bridges are fed from the same DMX frame, so the two halves chang
      blue, blue fine): light 1 at 1, light 2 at 7 ... light 20 at 115, and set **Channels per bulb** to 6 in the
      Lightkey inspector (`layout = "rgb16"` under `[mapping]`).
      Or **Dimmer, RGB, CT (6-channel)**: dimmer, dimmer fine, red, green, blue, colour temperature. The relay
-     multiplies the colour by the 16-bit dimmer. Colour temperature 0 uses the RGB colour; 1–255 gives a white
-     from 2000 K to 6500 K instead (`layout = "dim_rgb_ct"`).
+     multiplies the colour by the 16-bit dimmer. Colour temperature (0–255 = 2000–6500 K, a "Color filter" channel
+     in Lightkey) applies to the white part of the colour: saturated colours are unchanged, white (R=G=B) becomes a
+     white at that temperature (`layout = "dim_rgb_ct"`).
      Bridge 1's lights come first, then bridge 2's.
    - DMX output: **sACN (E1.31)** on Universe 1, multicast (default). Not Art-Net: Lightkey's own OLA helper holds
      the Art-Net port and swallows packets sent to this Mac. Config: `sacn = true`, `universe = 1`.
