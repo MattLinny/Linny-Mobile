@@ -12,7 +12,7 @@ try:
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
-from .mapping import Mapping
+from .mapping import LAYOUTS, Mapping
 
 DEFAULT_PATH = Path("hue-relay.toml")
 
@@ -52,11 +52,15 @@ class Config:
     fps: int = 50
     universe: int = 0
     first_address: int = 1
-    footprint: int = 3  # channels per bulb in Lightkey: 3 (RGB) or 6 (16-bit RGB: each colour then its fine channel)
+    layout: str = "rgb"  # how each bulb is patched in Lightkey: rgb, rgb16 or dim_rgb_ct (see mapping.LAYOUTS)
     gamma: float = 1.0
     signal_timeout_s: float = 5.0
     on_signal_loss: str = "hold"
     lightkey_project: str = ""  # path of the Lightkey project whose patch the dashboard compares against
+
+    @property
+    def footprint(self) -> int:
+        return LAYOUTS[self.layout]
 
     @property
     def light_count(self) -> int:
@@ -70,7 +74,7 @@ class Config:
         out, address = [], self.first_address
         for b in self.bridges:
             out.append(Mapping(self.universe, address, tuple(b.channels), self.gamma,
-                               self.signal_timeout_s, self.on_signal_loss, self.footprint))
+                               self.signal_timeout_s, self.on_signal_loss, self.layout))
             address += self.footprint * len(b.channels)
         return out
 
@@ -104,7 +108,7 @@ def load(path: Path) -> Config:
         fps=out.get("fps", 50), gamma=out.get("gamma", 1.0),
         signal_timeout_s=out.get("signal_timeout_s", 5.0), on_signal_loss=out.get("on_signal_loss", "hold"),
         universe=mapping.get("universe", 0), first_address=mapping.get("first_address", 1),
-        footprint=mapping.get("channels_per_light", 3),
+        layout=mapping.get("layout") or {3: "rgb", 6: "rgb16"}.get(mapping.get("channels_per_light", 3), "?"),
         lightkey_project=raw.get("lightkey", {}).get("project", ""),
         amaran=[AmaranConfig(name=a.get("name", ""), node=int(a.get("node", 0)), address=int(a.get("address", 1)),
                              kelvin_min=int(a.get("kelvin_min", 2700)), kelvin_max=int(a.get("kelvin_max", 6500)))
@@ -112,8 +116,8 @@ def load(path: Path) -> Config:
     )
     if cfg.on_signal_loss not in ("hold", "blackout"):
         raise ValueError("output.on_signal_loss must be 'hold' or 'blackout'")
-    if cfg.footprint not in (3, 6):
-        raise ValueError("mapping.channels_per_light must be 3 or 6")
+    if cfg.layout not in LAYOUTS:
+        raise ValueError(f"mapping.layout must be one of {', '.join(LAYOUTS)}")
     if not 1 <= cfg.fps <= 60:
         raise ValueError("output.fps must be between 1 and 60")
     return cfg
@@ -136,7 +140,7 @@ def save(cfg: Config, path: Path) -> None:
         "[mapping]",
         f"universe = {cfg.universe}",
         f"first_address = {cfg.first_address}",
-        f"channels_per_light = {cfg.footprint}  # 3 = RGB, 6 = 16-bit RGB (R, R fine, G, G fine, B, B fine)",
+        f'layout = "{cfg.layout}"  # rgb (R G B), rgb16 (R Rf G Gf B Bf), dim_rgb_ct (Dim Dimf R G B CT)',
         "",
         "[lightkey]",
         f"project = {json.dumps(cfg.lightkey_project)}",

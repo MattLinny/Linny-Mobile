@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 
 from . import lightkey
+from .mapping import LAYOUTS
 
 DEMO_EXIT, NORMAL_EXIT = 76, 77  # ask the Mac app to restart the relay in demo / normal mode
 
@@ -68,7 +69,7 @@ class DemoLive:
         self.exit_code: int | None = None
         self.can_switch = os.environ.get("HUE_RELAY_APP") == "1"
         self.universe, self.first_address = universe, 1
-        self.footprint = 3
+        self.layout = "rgb"
         self.pairing: dict = {}
         self.t0 = time.monotonic()
         self.plan = _stage_plan()
@@ -166,12 +167,18 @@ class DemoLive:
         self._add(tpl)
         self.pairing = {}
 
-    def set_input(self, universe: int, first_address: int, footprint: int | None = None) -> None:
+    @property
+    def footprint(self) -> int:
+        return LAYOUTS[self.layout]
+
+    def set_input(self, universe: int, first_address: int, layout: str | None = None) -> None:
         if not 0 <= universe <= 63999 or not 1 <= first_address <= 512:
             raise ValueError("universe 0-63999, address 1-512")
         self.universe, self.first_address = universe, first_address
-        if footprint in (3, 6) and footprint != self.footprint:
-            self.footprint, self.plan = footprint, _stage_plan(footprint)
+        if layout in LAYOUTS and layout != self.layout:
+            self.layout = layout
+            footprint = self.footprint
+            self.plan = _stage_plan(footprint)
             for a in self.amaran:  # keep the pretend key light on the plan's Key fixture
                 if a["node"] == 2:
                     a["address"] = 1 + 24 * footprint
@@ -286,7 +293,7 @@ class DemoLive:
             "lightkey_error": None, "lightkey_choice": "",
             "lightkey_candidates": [{"path": "demo", "name": "Demo Show", "folder": "Demo"}],
             "input": {"sacn": True, "artnet": False, "universe": self.universe, "first_address": self.first_address,
-                      "footprint": self.footprint, "senders": [{"source": "10.0.0.113", "name": "OLA Server", "following": True}],
+                      "footprint": self.footprint, "layout": self.layout, "senders": [{"source": "10.0.0.113", "name": "OLA Server", "following": True}],
                       "dmx_age": 0.0, "universes": {str(self.universe): 44}},
             "lights": total, "channels_needed": self.footprint * total,
             "pairing": dict(self.pairing), "bridges": bridges,

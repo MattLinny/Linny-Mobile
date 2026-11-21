@@ -787,7 +787,7 @@ function bulbInsp(s) {
       <div><div class="gtitle">Patch</div><div class="grp">
         ${s.lightkey ? row("Lightkey", l.lightkey ? esc(`${l.lightkey.name} · ${l.lightkey.profile || "Fixture"}`) : `<span style="color:var(--amber)">Not patched</span>`) : ""}
         ${row("Address", esc(`${l.address}–${l.address + fp(s) - 1}`))}
-        ${row("Channels", esc(fp(s) === 6 ? "16-bit RGB" : "RGB"))}
+        ${row("Channels", esc({ rgb: "RGB", rgb16: "16-bit RGB", dim_rgb_ct: "Dimmer, RGB, CT" }[s.input.layout || "rgb"]))}
         ${row("Universe", esc(`${proto} ${s.input.universe}`))}
         ${row("Hue channel", esc(l.channel))}</div></div>
       ${bulbs.length ? `<div>${disc("about", "About", about)}</div>` : ""}
@@ -826,7 +826,7 @@ function lightkeyInsp(s) {
         ${row("Protocol", esc(proto))}
         ${row("Universe", `<input class="field num" id="in-universe" type="number" min="0" max="63999">`)}
         ${row("First address", `<input class="field num" id="in-address" type="number" min="1" max="512">`)}
-        ${row("Channels per bulb", `<select class="field" id="in-footprint"><option value="3">3 · RGB</option><option value="6">6 · 16-bit RGB</option></select>`)}
+        ${row("Channels per bulb", `<select class="field" id="in-footprint"><option value="rgb">3 · RGB</option><option value="rgb16">6 · 16-bit RGB</option><option value="dim_rgb_ct">6 · Dimmer, RGB, CT</option></select>`)}
         ${row("Receiving", `<span id="i-rate">—</span>`)}
         <div class="row" id="i-senders-row" hidden><span class="k">Senders</span><span class="v" id="i-senders"></span></div>
         <div class="row btn-row" id="in-apply-row" hidden><button class="btn small ghost" id="in-revert">Revert</button><button class="btn small primary" id="in-apply">Apply</button></div>
@@ -973,7 +973,7 @@ function bindInsp(s) {
   if ($("in-universe")) {
     inputShown = "";
     const apply = () => run(api("/api/input", { universe: +$("in-universe").value, first_address: +$("in-address").value,
-      footprint: +$("in-footprint").value })
+      layout: $("in-footprint").value })
       .then(() => { inputShown = ""; toast("Restarting relay"); }));
     $("in-apply").addEventListener("click", apply);
     $("in-revert").addEventListener("click", () => { inputShown = ""; paintInputFields(state); });
@@ -986,9 +986,9 @@ let inputShown = "";
 function paintInputFields(s) {
   const u = $("in-universe"), a = $("in-address"), f = $("in-footprint");
   if (!u) return;
-  const key = `${s.input.universe}/${s.input.first_address}/${fp(s)}`;
+  const key = `${s.input.universe}/${s.input.first_address}/${s.input.layout || "rgb"}`;
   if (key !== inputShown && ![u, a, f].includes(document.activeElement)) {
-    u.value = s.input.universe; a.value = s.input.first_address; f.value = String(fp(s)); inputShown = key;
+    u.value = s.input.universe; a.value = s.input.first_address; f.value = s.input.layout || "rgb"; inputShown = key;
   }
   $("in-apply-row").hidden = `${u.value}/${a.value}/${f.value}` === key;
 }

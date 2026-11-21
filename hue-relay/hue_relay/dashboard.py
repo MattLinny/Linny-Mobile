@@ -14,7 +14,7 @@ from . import config as cfgmod
 from . import lightkey
 from .dmx import DmxStore
 from .hue_rest import HueBridge, HueError, discover_bridges
-from .mapping import Mapping
+from .mapping import LAYOUTS, Mapping, display_rgb
 
 log = logging.getLogger("hue_relay")
 
@@ -234,13 +234,13 @@ class Live:
         del self.cfg.bridges[i]
         self.restart()
 
-    def set_input(self, universe: int, first_address: int, footprint: int | None = None) -> None:
+    def set_input(self, universe: int, first_address: int, layout: str | None = None) -> None:
         if not 0 <= universe <= 63999 or not 1 <= first_address <= 512:
             raise ValueError("universe 0-63999, first address 1-512")
-        if footprint is not None:
-            if footprint not in (3, 6):
-                raise ValueError("3 or 6 channels per bulb")
-            self.cfg.footprint = footprint
+        if layout is not None:
+            if layout not in LAYOUTS:
+                raise ValueError("unknown channel layout")
+            self.cfg.layout = layout
         self.cfg.universe, self.cfg.first_address = universe, first_address
         self.cfg.sacn_universes = [universe]
         self.restart()
@@ -394,7 +394,7 @@ class Live:
             lights = []
             for n, ch in enumerate(bcfg.channels):
                 address = mapping.first_address + cfg.footprint * n
-                rgb = coarse_rgb(data, address, cfg.footprint)
+                rgb = display_rgb(data, address, cfg.layout)
                 with self._lock:
                     flashing = self._identify.get((i, ch), 0) > now
                 m = members.get(str(ch), {})
@@ -441,7 +441,8 @@ class Live:
             uni = matched["universe"]
             lk_data = store.get(uni["number"]) if uni and uni["protocol"] == "sACN" else None
             lk_data = lk_data if lk_data is not None else data
-            unmatched = [{**f, "rgb": coarse_rgb(lk_data, f["address"], 6 if f.get("footprint") == 6 else 3)}
+            unmatched = [{**f, "rgb": display_rgb(lk_data, f["address"], cfg.layout if f.get("footprint") == cfg.footprint
+                                                  else "rgb16" if f.get("footprint") == 6 else "rgb")}
                          for f in matched["unmatched"]]
             unmatched = claim_amaran(amaran, unmatched)
             lk = {"name": self.lk_project["name"], "path": self.lk_project["path"],
@@ -453,7 +454,7 @@ class Live:
             "lightkey_candidates": [{"path": p, "name": os.path.basename(p)[:-len(".lightkeyproj")],
                                      "folder": os.path.basename(os.path.dirname(p))} for p in self.lk_candidates],
             "input": {"sacn": cfg.sacn, "artnet": cfg.artnet, "universe": cfg.universe,
-                      "first_address": cfg.first_address, "footprint": cfg.footprint, "dmx_age": age,
+                      "first_address": cfg.first_address, "footprint": cfg.footprint, "layout": cfg.layout, "dmx_age": age,
                       "senders": store.senders(cfg.universe),
                       "universes": {str(u): r for u, r in sorted(self._universe_rates().items())}},
             "lights": cfg.light_count, "channels_needed": cfg.required_addresses(),
@@ -462,14 +463,6 @@ class Live:
             "amaran": amaran, "amaran_keys": self.amaran_keys,
             "amaran_available": [f for f in self.amaran_available if not any(a.node == f["node"] for a in cfg.amaran)],
         }
-
-
-def coarse_rgb(data, address: int, footprint: int) -> list[int]:
-    """The 8-bit colour Lightkey sends a fixture at address (the coarse channels of a 16-bit one)."""
-    picks = (0, 2, 4) if footprint == 6 else (0, 1, 2)
-    if data is None or address - 1 + picks[-1] >= len(data):
-        return [0, 0, 0]
-    return [data[address - 1 + k] for k in picks]
 
 
 def claim_amaran(amaran: list[dict], unmatched: list[dict]) -> list[dict]:
@@ -626,8 +619,7 @@ def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
                     elif self.path == "/api/pair-cancel":
                         live.pairing = {}
                     else:
-                        live.set_input(int(body["universe"]), int(body["first_address"]),
-                                       int(body["footprint"]) if "footprint" in body else None)
+                        live.set_input(int(body["universe"]), int(body["first_address"]), body.get("layout"))
                     return self._json({"ok": True})
                 i = int(body["bridge"])
                 if not 0 <= i < len(live.cfg.bridges):
