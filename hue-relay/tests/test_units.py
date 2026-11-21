@@ -214,8 +214,8 @@ def test_dimmer_rgb_ct_layout():
     from hue_relay.mapping import Mapping, display_rgb
     store = DmxStore()
     data = bytearray(512)
-    data[0:6] = bytes([0x80, 0x00, 0, 85, 255, 0])      # half dimmer, Lightkey's blue, temperature 0 (2000 K)
-    data[6:12] = bytes([0xFF, 0xFF, 255, 255, 255, 0])  # full white at 2000 K: warm
+    data[0:6] = bytes([0x80, 0x00, 0, 85, 255, 1])      # half dimmer, Lightkey's blue, 2000 K
+    data[6:12] = bytes([0xFF, 0xFF, 255, 255, 255, 1])  # full white at 2000 K: warm
     data[12:18] = bytes([0xFF, 0xFF, 255, 255, 255, 255])  # full white at 6500 K: near neutral
     store.update(1, bytes(data))
     out = Mapping(universe=1, channels=(0, 1, 2), layout="dim_rgb_ct").frame(store)
@@ -224,6 +224,9 @@ def test_dimmer_rgb_ct_layout():
     r, g, b = out[1]
     assert r == 65535 and b < g < r * 0.7  # amber
     assert min(out[2]) > 60000
+    data[12:18] = bytes([0xFF, 0xFF, 255, 255, 255, 0])  # temperature off: white exactly as sent
+    store.update(1, bytes(data))
+    assert Mapping(universe=1, channels=(0, 1, 2), layout="dim_rgb_ct").frame(store)[2] == (65535, 65535, 65535)
     assert display_rgb(bytes(data), 1, "dim_rgb_ct") == [0, 43, 128]
 
 
