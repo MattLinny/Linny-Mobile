@@ -186,6 +186,9 @@ class DemoLive:
     def choose_lightkey(self, path: str) -> None:
         pass
 
+    def browse_lightkey(self) -> bool:
+        return False
+
     def amaran_add(self, node: int) -> None:
         fx = next((f for f in AMARAN_APP if f["node"] == node), None)
         if fx is None or any(a["node"] == node for a in self.amaran):

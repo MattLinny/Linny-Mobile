@@ -235,3 +235,14 @@ def test_old_channels_per_light_setting_still_loads(tmp_path):
     path = tmp_path / "hue-relay.toml"
     path.write_text("[mapping]\nuniverse = 1\nchannels_per_light = 6\n")
     assert cfgmod.load(path).layout == "rgb16"
+
+
+def test_bookmark_path_finds_existing_file(tmp_path):
+    from hue_relay import lightkey
+    proj = tmp_path / "Sunday Mornings.lightkeyproj"
+    proj.write_bytes(b"")
+    path = str(proj).encode()
+    # a length byte that happens to be printable sits right before the path in real bookmarks
+    data = b"book\x00\x00" + bytes([0x2F]) + b"A" + path + b"\x00file:///\x00"
+    assert lightkey._bookmark_path(data) == str(proj)
+    assert lightkey._bookmark_path(b"/nope/missing.lightkeyproj") is None

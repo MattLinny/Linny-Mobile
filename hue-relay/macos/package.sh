@@ -5,7 +5,7 @@
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="$(dirname "$HERE")"
-VERSION="1.1"
+VERSION="1.2"
 BUILD="$PROJECT/build"
 DIST="$PROJECT/dist"
 APP="$DIST/Hue Relay.app"

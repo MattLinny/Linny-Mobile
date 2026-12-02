@@ -16,9 +16,53 @@ from plistlib import UID
 SACN_PLUGIN, ARTNET_PLUGIN = 11, 2
 
 
+LIGHTKEY_DOMAIN = "de.monospc.Lightkey"
+
+
+def _bookmark_path(data: bytes) -> str | None:
+    """The file a macOS bookmark points at. Bookmarks carry the full path as text; take the one that exists."""
+    for m in re.finditer(rb"/[^\x00-\x1f]*?\.lightkeyproj", data):
+        raw = m.group(0)
+        for i in range(len(raw)):  # a length byte just before the path can itself look like text
+            if raw[i:i + 1] != b"/":
+                continue
+            try:
+                path = raw[i:].decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if os.path.exists(path):
+                return path
+    return None
+
+
+def lightkey_documents() -> tuple[str | None, list[str]]:
+    """(the project Lightkey has open, or opened last; its recent projects), from Lightkey's own preferences."""
+    try:
+        out = subprocess.run(["defaults", "export", LIGHTKEY_DOMAIN, "-"], capture_output=True, timeout=5).stdout
+        prefs = plistlib.loads(out) if out else {}
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError):
+        return None, []
+    current = prefs.get("OpenDocumentURLBookmark")
+    current = _bookmark_path(current) if isinstance(current, bytes) else None
+    recent: list[str] = []
+    for b in prefs.get("RecentProjects") or []:
+        p = _bookmark_path(b) if isinstance(b, bytes) else None
+        if p and p not in recent:
+            recent.append(p)
+    return current, recent
+
+
+def choose_file() -> str:
+    """Ask for a project with the standard Open dialog. Empty if cancelled."""
+    script = ['-e', 'activate',
+              '-e', 'POSIX path of (choose file with prompt "Choose a Lightkey project" of type {"de.monospc.lightkey.project", "lightkeyproj"})']
+    r = subprocess.run(["osascript", *script], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
 def find_projects(limit: int = 12) -> list[str]:
     """Lightkey projects on this Mac, most recently changed first (Spotlight, then common folders)."""
-    paths: set[str] = set()
+    paths: set[str] = set(lightkey_documents()[1])
     try:
         out = subprocess.run(["mdfind", 'kMDItemFSName == "*.lightkeyproj"c'], capture_output=True,
                              text=True, timeout=5).stdout

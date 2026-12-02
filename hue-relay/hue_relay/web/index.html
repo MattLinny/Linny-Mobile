@@ -799,7 +799,7 @@ function lightkeyInsp(s) {
   const lk = s.lightkey, cands = s.lightkey_candidates || [];
   const all = s.bridges.flatMap((b) => b.lights);
   const matched = all.filter((l) => l.lightkey).length;
-  const key = JSON.stringify(["lk", cands, s.lightkey_choice, lk && lk.path, lk && lk.universe, lk && lk.issues,
+  const key = JSON.stringify(["lk", cands, s.lightkey_choice, s.lightkey_open, lk && lk.path, lk && lk.universe, lk && lk.issues,
     lk && lk.unmatched.map((f) => f.name), s.lightkey_error, s.input.universe, s.input.first_address, fp(s), s.input.sacn, s.input.artnet,
     all.map((l) => [l.fixture, l.address, lightName(l), l.lightkey && l.lightkey.name]),
     (s.amaran || []).map((a) => [a.name, a.address, a.lightkey && a.lightkey.name])]);
@@ -817,9 +817,10 @@ function lightkeyInsp(s) {
       <div class="hero-title">${esc(lk ? lk.name : "Lightkey")}</div><div class="hero-sub" id="i-lk-sub"></div></div>
     <div class="ibody">
       <div><div class="gtitle">Project</div><div class="grp"><div class="row full"><select class="field" id="lk-select">
-        <option value="">${cands.length ? "Newest matching project" : "No projects found"}</option>
+        <option value="">${s.lightkey_open ? `Open in Lightkey — ${esc(s.lightkey_open)}` : cands.length ? "Newest matching project" : "No projects found"}</option>
         ${cands.map((c) => `<option value="${esc(c.path)}"${c.path === s.lightkey_choice ? " selected" : ""}>${esc(c.name)} — ${esc(c.folder)}</option>`).join("")}
       </select></div>
+      <div class="row btn-row"><button class="btn small" id="lk-browse">Choose File…</button></div>
       ${lk && lk.universe ? row("Lightkey universe", esc(lk.universe.label || `Universe ${lk.universe.index}`)) + row("Matched", `${matched} of ${matched + lk.unmatched.length}`) : ""}
       ${issues.map((t) => `<div class="row warn">${ICON.warn}<span>${esc(t)}</span></div>`).join("")}</div></div>
       <div><div class="gtitle">Input</div><div class="grp">
@@ -968,6 +969,8 @@ function bindInsp(s) {
   }
   const lks = $("lk-select");
   if (lks) lks.addEventListener("change", () => { run(api("/api/lightkey", { path: lks.value })); lks.blur(); });
+  const lkb = $("lk-browse");
+  if (lkb) lkb.addEventListener("click", () => run(api("/api/lightkey-browse", {})));
   const copy = $("i-copy");
   if (copy) copy.addEventListener("click", () => copyPatch());
   if ($("in-universe")) {

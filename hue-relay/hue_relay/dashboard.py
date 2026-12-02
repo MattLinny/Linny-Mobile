@@ -58,6 +58,7 @@ class Live:
         self.can_switch = os.environ.get("HUE_RELAY_APP") == "1"
         self.pairing: dict = {}  # the bridge being added from the dashboard
         self.lk_candidates: list[str] = []
+        self.lk_open: str | None = None  # the project Lightkey has open (or opened last)
         self.lk_project: dict | None = None
         self.lk_error: str | None = None
         self._lk_loaded: tuple[str, float] | None = None
@@ -292,6 +293,8 @@ class Live:
     def lightkey_path(self) -> str:
         if self.cfg.lightkey_project:
             return self.cfg.lightkey_project
+        if self.lk_open:  # nothing chosen: follow whatever Lightkey has open
+            return self.lk_open
         for path in self.lk_candidates:  # nothing chosen yet: the newest project with a universe for us
             try:
                 project = lightkey.read_project(path)
@@ -324,11 +327,18 @@ class Live:
         self._lk_loaded = None
         self.load_lightkey()
 
+    def browse_lightkey(self) -> bool:
+        path = lightkey.choose_file()
+        if path:
+            self.choose_lightkey(path)
+        return bool(path)
+
     def poll_lightkey(self, stop: threading.Event) -> None:
         n = 0
         while True:
             if n % 20 == 0:  # look for new projects every minute
                 self.lk_candidates = lightkey.find_projects()
+            self.lk_open = lightkey.lightkey_documents()[0]
             self.load_lightkey()  # re-read when the file is saved in Lightkey
             if n % 3 == 0:
                 self.refresh_amaran_available()
@@ -451,8 +461,11 @@ class Live:
             "demo": False, "can_switch": self.can_switch,
             "lightkey": lk, "lightkey_error": self.lk_error,
             "lightkey_choice": cfg.lightkey_project,
+            "lightkey_open": self.lk_open and os.path.basename(self.lk_open)[:-len(".lightkeyproj")],
             "lightkey_candidates": [{"path": p, "name": os.path.basename(p)[:-len(".lightkeyproj")],
-                                     "folder": os.path.basename(os.path.dirname(p))} for p in self.lk_candidates],
+                                     "folder": os.path.basename(os.path.dirname(p))}
+                                    for p in dict.fromkeys([*([cfg.lightkey_project] if cfg.lightkey_project else []),
+                                                            *self.lk_candidates])],
             "input": {"sacn": cfg.sacn, "artnet": cfg.artnet, "universe": cfg.universe,
                       "first_address": cfg.first_address, "footprint": cfg.footprint, "layout": cfg.layout, "dmx_age": age,
                       "senders": store.senders(cfg.universe),
@@ -593,6 +606,8 @@ def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
                 if self.path == "/api/lightkey":
                     live.choose_lightkey(str(body.get("path", "")))
                     return self._json({"ok": True})
+                if self.path == "/api/lightkey-browse":
+                    return self._json({"ok": live.browse_lightkey()})
                 if self.path.startswith("/api/amaran-"):
                     if self.path == "/api/amaran-add":
                         live.amaran_add(int(body["node"]))
