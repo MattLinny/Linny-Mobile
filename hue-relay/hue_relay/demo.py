@@ -112,6 +112,9 @@ class DemoLive:
         with self._lock:
             self._identify[(i, channel)] = time.monotonic() + 3
 
+    def set_address(self, i: int, channel: int, address: int | None) -> None:
+        raise ValueError("Not in Demo Mode")
+
     def set_order(self, i: int, channels: list[int]) -> None:
         self.bridges[i]["channels"] = [int(c) for c in channels]
 

@@ -153,6 +153,21 @@ class Live:
     def set_order(self, i: int, channels: list[int]) -> None:
         bcfg = self.cfg.bridges[i]
         bcfg.channels = [int(c) for c in channels]
+        bcfg.addresses = {c: a for c, a in bcfg.addresses.items() if c in bcfg.channels}
+        cfgmod.save(self.cfg, self.cfg_path)
+        self.mappings = self.cfg.mappings()
+
+    def set_address(self, i: int, channel: int, address: int | None) -> None:
+        """Give one bulb its own DMX address, or (None) let it follow on from the bulb before."""
+        bcfg = self.cfg.bridges[i]
+        if channel not in bcfg.channels:
+            raise ValueError("no such bulb")
+        if address is None:
+            bcfg.addresses.pop(channel, None)
+        else:
+            if not 1 <= address <= 513 - self.cfg.footprint:
+                raise ValueError(f"address 1-{513 - self.cfg.footprint}")
+            bcfg.addresses[channel] = address
         cfgmod.save(self.cfg, self.cfg_path)
         self.mappings = self.cfg.mappings()
 
@@ -397,13 +412,14 @@ class Live:
         now = time.monotonic()
         data = store.get(cfg.universe)
         bridges, fixture = [], 1
+        addresses, addr_issues = cfg.light_addresses(), cfg.address_issues()
         for i, bcfg in enumerate(cfg.bridges):
             info = self.info[i] if i < len(self.info) else {}
             members = info.get("channels", {})
             mapping = self.mappings[i]
             lights = []
             for n, ch in enumerate(bcfg.channels):
-                address = mapping.first_address + cfg.footprint * n
+                address = addresses[i][n]
                 rgb = display_rgb(data, address, cfg.layout)
                 with self._lock:
                     flashing = self._identify.get((i, ch), 0) > now
@@ -421,6 +437,7 @@ class Live:
                     status = {"on": bool(b0.get("on")), "brightness": round(b0.get("brightness") or 0),
                               "color": b0.get("color") or [255, 214, 170], "source": "bridge"}
                 lights.append({"fixture": fixture, "address": address, "channel": ch, "status": status,
+                               "own_address": ch in bcfg.addresses, "address_issue": addr_issues.get((i, ch)),
                                "names": m.get("names", []), "bulbs": m.get("bulbs", []),
                                "reachable": None if info.get("error") else m.get("reachable"),
                                "rgb": rgb, "identifying": flashing})
@@ -641,6 +658,9 @@ def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
                     raise ValueError("no such bridge")
                 if self.path == "/api/identify":
                     live.identify(i, int(body["channel"]))
+                elif self.path == "/api/address":
+                    a = body.get("address")
+                    live.set_address(i, int(body["channel"]), None if a in (None, "") else int(a))
                 elif self.path == "/api/order":
                     channels = [int(c) for c in body["channels"]]
                     if sorted(channels) != sorted(live.cfg.bridges[i].channels):

@@ -166,7 +166,7 @@ def cmd_run(args) -> None:
         sys.exit("Config is missing bridge details - run `hue-relay init` first.")
     store, mappings = DmxStore(), cfg.mappings()
     if cfg.required_addresses() > 512:
-        sys.exit(f"{cfg.light_count} lights from address {cfg.first_address} needs more than 512 channels.")
+        sys.exit(f"The {cfg.light_count} lights run past DMX address 512 (last channel {cfg.required_addresses()}).")
     receivers, stop = _start_inputs(cfg, store), _stop_event()
 
     def report() -> None:

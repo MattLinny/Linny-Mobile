@@ -246,3 +246,26 @@ def test_bookmark_path_finds_existing_file(tmp_path):
     data = b"book\x00\x00" + bytes([0x2F]) + b"A" + path + b"\x00file:///\x00"
     assert lightkey._bookmark_path(data) == str(proj)
     assert lightkey._bookmark_path(b"/nope/missing.lightkeyproj") is None
+
+
+def test_own_addresses_and_follow_on(tmp_path):
+    from hue_relay import config as cfgmod
+    from hue_relay.dmx import DmxStore
+    cfg = cfgmod.Config(universe=1, first_address=1, layout="rgb", bridges=[
+        cfgmod.BridgeConfig(ip="a", channels=[0, 1, 2], addresses={1: 101}),
+        cfgmod.BridgeConfig(ip="b", channels=[5, 6])])
+    # bulb 2 has its own address; bulb 3 and the next bridge follow on from it
+    assert cfg.light_addresses() == [[1, 101, 104], [107, 110]]
+    assert cfg.required_addresses() == 112 and cfg.address_issues() == {}
+    path = tmp_path / "c.toml"
+    cfgmod.save(cfg, path)
+    back = cfgmod.load(path)
+    assert back.bridges[0].addresses == {1: 101} and back.light_addresses() == cfg.light_addresses()
+    store = DmxStore()
+    data = bytearray(512); data[100:103] = b"\xff\x00\x00"
+    store.update(1, bytes(data))
+    assert back.mappings()[0].frame(store)[1] == (65535, 0, 0)
+    cfg.bridges[1].addresses = {6: 103}  # 103-105 overlaps bulb 3 at 104-106
+    assert cfg.address_issues()[(1, 6)] == "Overlaps another bulb"
+    cfg.bridges[1].addresses = {6: 511}
+    assert cfg.address_issues()[(1, 6)] == "Past address 512"

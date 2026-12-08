@@ -25,6 +25,8 @@ class BridgeConfig:
     client_key: str = ""
     area_id: str = ""
     channels: list[int] = field(default_factory=lambda: list(range(10)))
+    addresses: dict[int, int] = field(default_factory=dict)  # Hue channel -> its own DMX address; others follow on
+
 
     @property
     def ready(self) -> bool:
@@ -69,17 +71,47 @@ class Config:
     def bridge(self, ip: str) -> BridgeConfig | None:
         return next((b for b in self.bridges if b.ip == ip), None)
 
-    def mappings(self) -> list[Mapping]:
-        """One Mapping per bridge; bridge 2's first light is patched right after bridge 1's last."""
+    def light_addresses(self) -> list[list[int]]:
+        """Each bridge's light addresses, in patch order. A light with its own address keeps it; every other
+        light follows straight on from the light before it (the first from first_address)."""
         out, address = [], self.first_address
         for b in self.bridges:
-            out.append(Mapping(self.universe, address, tuple(b.channels), self.gamma,
-                               self.signal_timeout_s, self.on_signal_loss, self.layout))
-            address += self.footprint * len(b.channels)
+            row = []
+            for ch in b.channels:
+                address = b.addresses.get(ch, address)
+                row.append(address)
+                address += self.footprint
+            out.append(row)
         return out
 
+    def mappings(self) -> list[Mapping]:
+        """One Mapping per bridge."""
+        return [Mapping(self.universe, row[0] if row else self.first_address, tuple(b.channels), self.gamma,
+                        self.signal_timeout_s, self.on_signal_loss, self.layout, tuple(row))
+                for b, row in zip(self.bridges, self.light_addresses())]
+
     def required_addresses(self) -> int:
-        return self.first_address - 1 + self.footprint * self.light_count
+        """The last DMX channel the Hue lights use."""
+        ends = [a + self.footprint - 1 for row in self.light_addresses() for a in row]
+        return max(ends, default=self.first_address - 1)
+
+    def address_issues(self) -> dict[tuple[int, int], str]:
+        """(bridge, channel) -> what's wrong with that light's address: past 512, or sharing channels."""
+        fp, issues = self.footprint, {}
+        spans = [(a, a + fp - 1, (i, ch), None) for i, (b, row) in enumerate(zip(self.bridges, self.light_addresses()))
+                 for ch, a in zip(b.channels, row)]
+        spans += [(a.address, a.address + 1, None, a.name) for a in self.amaran]
+        for start, end, key, _ in spans:
+            if key is None:
+                continue
+            if end > 512:
+                issues[key] = "Past address 512"
+                continue
+            for s2, e2, k2, name in spans:
+                if k2 != key and start <= e2 and s2 <= end:
+                    issues[key] = f"Overlaps {name}" if name else "Overlaps another bulb"
+                    break
+        return issues
 
     def next_free_address(self) -> int:
         """First address after the Hue lights and any amaran lights."""
@@ -93,7 +125,9 @@ def load(path: Path) -> Config:
     if "bridges" in raw:
         bridges = [BridgeConfig(ip=b.get("ip", ""), app_key=b.get("app_key", ""),
                                 client_key=b.get("client_key", ""), area_id=b.get("area_id", ""),
-                                channels=b.get("channels", list(range(10)))) for b in raw["bridges"]]
+                                channels=b.get("channels", list(range(10))),
+                                addresses={int(k): int(v) for k, v in b.get("addresses", {}).items()})
+                   for b in raw["bridges"]]
     elif "bridge" in raw:  # single-bridge format from before [[bridges]]
         old = raw["bridge"]
         bridges = [BridgeConfig(ip=old.get("ip", ""), app_key=old.get("app_key", ""),
@@ -158,6 +192,8 @@ def save(cfg: Config, path: Path) -> None:
             f'area_id = "{b.area_id}"',
             f"channels = {b.channels}",
         ]
+        if b.addresses:  # lights with their own address; the rest follow on from the light before
+            lines.append("addresses = { " + ", ".join(f'"{c}" = {a}' for c, a in sorted(b.addresses.items())) + " }")
     for a in cfg.amaran:
         lines += [
             "",

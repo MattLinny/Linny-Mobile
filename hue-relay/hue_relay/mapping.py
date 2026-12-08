@@ -70,6 +70,7 @@ class Mapping:
     signal_timeout_s: float = 5.0
     on_signal_loss: str = "hold"  # "hold" the last look, or "blackout"
     layout: str = "rgb"
+    addresses: tuple[int, ...] = ()  # each light's own address; empty = back to back from first_address
 
     def __post_init__(self) -> None:
         self._lut = [round(65535 * (v / 255) ** self.gamma) for v in range(256)]
@@ -90,7 +91,7 @@ class Mapping:
         out: dict[int, Color16] = {}
         fp = self.footprint
         for i, channel in enumerate(self.channels):
-            base = self.first_address - 1 + fp * i
+            base = self.address(i) - 1
             if base + fp > len(data):
                 out[channel] = (0, 0, 0)
             elif self.layout == "rgb":
@@ -100,5 +101,9 @@ class Mapping:
         self._last = out
         return dict(out)
 
+    def address(self, i: int) -> int:
+        return self.addresses[i] if i < len(self.addresses) else self.first_address + self.footprint * i
+
     def required_addresses(self) -> int:
-        return self.first_address - 1 + self.footprint * len(self.channels)
+        return max((self.address(i) + self.footprint - 1 for i in range(len(self.channels))),
+                   default=self.first_address - 1)

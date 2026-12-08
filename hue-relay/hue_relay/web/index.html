@@ -758,7 +758,7 @@ function bulbInsp(s) {
   const b = s.bridges[insp.b], l = b && findLight(s, insp.b, insp.ch);
   if (!l) return [null, ""];
   const bulbs = l.bulbs || [];
-  const key = JSON.stringify(["bulb", insp, l.fixture, l.address, l.reachable, bulbs.map((x) => [x.name, x.room_id, x.powerup_preset, x.firmware]),
+  const key = JSON.stringify(["bulb", insp, l.fixture, l.address, l.own_address, l.address_issue, fp(s), l.reachable, bulbs.map((x) => [x.name, x.room_id, x.powerup_preset, x.firmware]),
     b.rooms, b.name, l.lightkey && l.lightkey.name, s.input.universe, !!s.lightkey]);
   const one = bulbs.length === 1 ? bulbs[0] : null;
   const roomSel = (x) => `<select class="field" data-room="${esc(x.device_id)}">${x.room_id ? "" : "<option selected disabled>None</option>"}${
@@ -786,7 +786,11 @@ function bulbInsp(s) {
       ${settings}
       <div><div class="gtitle">Patch</div><div class="grp">
         ${s.lightkey ? row("Lightkey", l.lightkey ? esc(`${l.lightkey.name} · ${l.lightkey.profile || "Fixture"}`) : `<span style="color:var(--amber)">Not patched</span>`) : ""}
-        ${row("Address", esc(`${l.address}–${l.address + fp(s) - 1}`))}
+        ${row("Address", `<input class="field num" id="b-address" type="number" min="1" max="${513 - fp(s)}" value="${l.address}">`)}
+        ${l.address_issue ? `<div class="row warn">${ICON.warn}<span>${esc(l.address_issue)}</span></div>` : ""}
+        <div class="row btn-row" id="b-addr-row"${l.own_address ? "" : " hidden"}>
+          <button class="btn small ghost" id="b-addr-auto"${l.own_address ? "" : " hidden"}>Follow Previous</button>
+          <button class="btn small primary" id="b-addr-apply" hidden>Apply</button></div>
         ${row("Channels", esc({ rgb: "RGB", rgb16: "16-bit RGB", dim_rgb_ct: "Dimmer, RGB, CT" }[s.input.layout || "rgb"]))}
         ${row("Universe", esc(`${proto} ${s.input.universe}`))}
         ${row("Hue channel", esc(l.channel))}</div></div>
@@ -946,6 +950,20 @@ function bindInsp(s) {
   }
   const amFlash = $("i-am-flash");
   if (amFlash) amFlash.addEventListener("click", () => run(api("/api/amaran-identify", { index: insp.a })));
+  const bAddr = $("b-address");
+  if (bAddr) {
+    const bi = insp.b, ch = insp.ch, row_ = $("b-addr-row"), auto = $("b-addr-auto"), ok = $("b-addr-apply");
+    const send = (address) => run(api("/api/address", { bridge: bi, channel: ch, address })
+      .then(() => { bAddr.blur(); toast("Saved"); }));
+    const dirty = () => { const d = bAddr.value !== bAddr.defaultValue; ok.hidden = !d; row_.hidden = !d && auto.hidden; };
+    bAddr.addEventListener("input", dirty);
+    bAddr.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") send(+bAddr.value);
+      if (e.key === "Escape") { bAddr.value = bAddr.defaultValue; bAddr.blur(); dirty(); }
+    });
+    ok.addEventListener("click", () => send(+bAddr.value));
+    auto.addEventListener("click", () => send(null));
+  }
   const amAddr = $("am-address");
   if (amAddr) {
     const ai = insp.a, apply = () => run(api("/api/amaran-patch", { index: ai, address: +amAddr.value })
