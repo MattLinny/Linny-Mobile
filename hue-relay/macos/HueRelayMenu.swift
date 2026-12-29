@@ -301,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
     private static func shortWarning(_ line: String) -> String {
         if line.contains("cannot reach bridge") || line.contains("stream interrupted") { return "Bridge unreachable" }
+        if line.contains("already running") { return "Already running" }
         if line.contains("missing bridge details") { return "Not paired" }
         if line.contains("Address already in use") { return "DMX port in use" }
         return "Relay error"
@@ -439,6 +440,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
 
     private func appendLog(_ text: String) {
+        // Keep the log small: past 2 MB it moves to hue-relay.old.log and starts fresh.
+        if let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 2_000_000 {
+            let old = logURL.deletingLastPathComponent().appendingPathComponent("hue-relay.old.log")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: logURL, to: old)
+        }
         let data = Data(text.utf8)
         if let h = try? FileHandle(forWritingTo: logURL) {
             h.seekToEndOfFile()

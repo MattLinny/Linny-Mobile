@@ -48,7 +48,7 @@ inactive). Both bridges are fed from the same DMX frame, so the two halves chang
 ## The app (for any Mac)
 
 `macos/package.sh` builds a self-contained **Hue Relay.app** into `dist/` (Python and the relay are bundled), plus
-`dist/Hue-Relay-1.0.zip` to copy to other Macs. `--install` also copies it to `~/Applications`.
+`dist/Hue-Relay-<version>.zip` to copy to other Macs. `--install` also copies it to `~/Applications`.
 
 - Opens the dashboard window on launch, sits in the Dock and in the menu bar (Live, Waiting for Lightkey,
   No bridges, …). Closing the window keeps the relay running; click the Dock icon to reopen it.
@@ -86,24 +86,6 @@ goes back to the real lights; the app always starts on the real lights. From Ter
 It only listens on 127.0.0.1. `--dashboard-port 0` turns it off. Last known bridge details are kept in
 `hue-relay.cache.json` so names still show while a bridge is offline.
 
-## amaran lights (Bluetooth)
-
-An amaran light added in the **amaran Desktop** app can be driven from Lightkey as an extra fixture.
-
-1. Add the light in the amaran app, then quit the amaran app: only one app can hold the light's Bluetooth link.
-2. Dashboard: **Add**, then the light under "amaran app". It gets the next free address on the relay's universe;
-   change it in the light's inspector.
-3. Lightkey: patch a 2-channel fixture there: **dimmer** (0 = off), then **colour temperature** (0 = 2700 K,
-   255 = 6500 K).
-
-The first time, macOS asks to let Hue Relay use Bluetooth. The mesh keys come from the amaran app's database on
-this Mac; when the relay connects it also keeps a private copy in `~/Library/Application Support/Hue Relay/amaran-mesh.json`
-(owner-only, never in `hue-relay.toml` or the project). **Another Mac without the amaran app:** copy that file to the
-same folder there, then add the light from the dashboard. Each Mac sends as its own mesh address (kept in
-`amaran-seq.json` next to it), so both can drive the same light. Changes are sent up to ~15 times a
-second (the newest value wins), so it suits a key or fill light, not fast chases. Connecting takes about 15 seconds
-after the relay starts. `tools/amaran_test.py` drives the light directly from Terminal for checking a setup.
-
 ## Compare against Lightkey's built-in Hue output
 
 `hue-relay test flash --hz 2` snaps all bulbs on/off together; `test chase` and `test colors` also exist.
@@ -114,17 +96,24 @@ This is the real test of whether it fixes the popcorn.
 
 - `output.on_signal_loss`: `hold` (default) keeps the last look if Lightkey stops sending; `blackout` goes dark after `signal_timeout_s`.
 - `output.gamma`: raise above 1.0 if low levels look too bright.
-- The relay reconnects automatically if the stream drops.
+- **If a bridge drops,** the relay reconnects: quickly at first, then every 10 seconds. While streaming it also asks
+  the bridge every 5 seconds whether it is really playing the area; if the bridge stopped, it starts again, and
+  the dashboard shows **Not playing** instead of a frame rate.
+- **If a bridge gets a new address** from the router, the relay finds it by its id and saves the new address (once
+  it has connected to that bridge at least once with version 1.4 or later).
+- **If two machines send the same universe,** it follows one and names both on the dashboard. sACN is received on
+  every network connection of the Mac, and joined again when networks come and go.
+- Bulbs past DMX address 512 stay dark and are marked on the dashboard; the rest keep working.
+- Only one relay runs at a time, and it stops when the app that started it is gone.
 - While streaming, the Hue app and other Entertainment apps can't control those bulbs, and only one
   stream can run per bridge. If one bridge drops, the other keeps streaming while it reconnects. The relay releases the area when you stop it with Ctrl-C.
 
 ## What has and hasn't been verified
 
-Tests (`pytest`, 20 tests; needs a real OpenSSL on PATH, e.g. `brew install openssl@3` and
-`PATH=/opt/homebrew/opt/openssl@3/bin:$PATH` — macOS's LibreSSL can't act as the fake DTLS bridge):
-DMX parsing and mapping, the stream packet, the DTLS-PSK handshake, the whole DMX → stream path, two bridges
-each getting their half of the patch, config loading (including the old single-bridge format), and pairing
-against a fake bridge.
+Tests (`pytest`; needs a real OpenSSL on PATH, e.g. `brew install openssl@3` and
+`PATH=/opt/homebrew/opt/openssl@3/bin:$PATH` — macOS's LibreSSL can't act as the fake DTLS bridge) cover DMX
+parsing and mapping, the stream and its handshake, two bridges sharing a patch, settings, pairing, and
+`tests/test_recovery.py`: what happens when a bridge, network, setting or the app itself fails.
 
-On real hardware (office bridge, one bulb): pairing, `test flash`, and Lightkey → sACN → relay → bulb, also
-through the menu bar app. **Not yet tried: two real bridges at once, or 20 bulbs.**
+On real hardware: two bridges with 20 bulbs at church, driven from Lightkey over sACN (version 1.1).
+**Not yet tried on real bridges:** the recovery behaviour added in 1.4, and more than two bridges.

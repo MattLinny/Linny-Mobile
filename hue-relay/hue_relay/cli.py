@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import signal
 import sys
 import threading
@@ -28,17 +29,19 @@ def _stop_event() -> threading.Event:
 
 
 def _bridges(cfg: cfgmod.Config) -> list[tuple[cfgmod.BridgeConfig, HueBridge]]:
-    if not cfg.bridges or not all(b.ready for b in cfg.bridges):
+    cfg.set_aside_pending()
+    if not cfg.bridges:
         sys.exit("Config is missing bridge details - run `hue-relay init` first.")
     return [(b, HueBridge(b.ip, b.app_key, b.client_key)) for b in cfg.bridges]
 
 
-def _stream_all(cfg: cfgmod.Config, frame_fns: list, stop: threading.Event) -> list[HueStreamer]:
+def _stream_all(cfg: cfgmod.Config, bridges: list[HueBridge], frame_fns: list, stop: threading.Event,
+                relocate=None) -> list[HueStreamer]:
     """Start one streamer thread per bridge; returns the streamers (already running)."""
     streamers = []
-    for bcfg, frame in zip(cfg.bridges, frame_fns):
-        bridge = HueBridge(bcfg.ip, bcfg.app_key, bcfg.client_key)
-        streamer = HueStreamer(bridge, bcfg.area_id, frame, cfg.fps)
+    for i, (bcfg, bridge, frame) in enumerate(zip(cfg.bridges, bridges, frame_fns)):
+        streamer = HueStreamer(bridge, bcfg.area_id, frame, cfg.fps,
+                               relocate=(lambda i=i: relocate(i)) if relocate else None)
         threading.Thread(target=streamer.run, args=(stop,), daemon=False, name=f"stream-{bcfg.ip}").start()
         streamers.append(streamer)
     return streamers
@@ -133,6 +136,7 @@ def cmd_areas(args) -> None:
 def cmd_monitor(args) -> None:
     """Show what Lightkey is sending, mapped onto the lights, without touching the bridge."""
     cfg = cfgmod.load(args.config)
+    cfg.set_aside_pending()
     store, mappings = DmxStore(), cfg.mappings()
     receivers, stop = _start_inputs(cfg, store), _stop_event()
     print("Listening. Ctrl-C to quit. Each block is one light, in patch order; | separates bridges.")
@@ -155,40 +159,70 @@ def cmd_monitor(args) -> None:
 RESTART_EXIT = 75  # the menu bar app restarts the relay straight away on this code
 
 
+def _exit_with_app(stop: threading.Event) -> None:
+    """Started by the Mac app: stop when the app is gone (even if it crashed), so no relay is left behind."""
+    if os.environ.get("HUE_RELAY_APP") != "1":
+        return
+    parent = os.getppid()
+
+    def watch() -> None:
+        while not stop.wait(1.0):
+            if os.getppid() != parent:
+                log.warning("the Hue Relay app is gone; stopping")
+                stop.set()
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def _serve_or_exit(live, port: int, stop: threading.Event):
+    """Serve the dashboard. Two relays would fight over the bulbs, so give up if another one holds the port."""
+    deadline = time.monotonic() + 6  # one that is just shutting down gets a moment
+    while True:
+        server = dashboard.serve(live, port, stop)
+        if server or not dashboard.relay_at(port):
+            return server
+        if time.monotonic() > deadline or stop.is_set():
+            sys.exit(f"error: Hue Relay is already running (port {port})")
+        stop.wait(1)
+
+
 def cmd_run(args) -> None:
     if not args.config.exists() and args.dashboard_port:
         # First run (e.g. a fresh install of the app): start empty; bridges are added from the dashboard.
         args.config.parent.mkdir(parents=True, exist_ok=True)
         cfgmod.save(cfgmod.Config(artnet=False, sacn=True, sacn_universes=[1], universe=1), args.config)
     cfg = cfgmod.load(args.config)
-    cfg.bridges = [b for b in cfg.bridges if b.ready]
-    if not cfg.bridges and not cfg.amaran and not args.dashboard_port:
+    cfg.set_aside_pending()
+    if not cfg.bridges and not args.dashboard_port:
         sys.exit("Config is missing bridge details - run `hue-relay init` first.")
-    store, mappings = DmxStore(), cfg.mappings()
-    if cfg.required_addresses() > 512:
-        sys.exit(f"The {cfg.light_count} lights run past DMX address 512 (last channel {cfg.required_addresses()}).")
-    receivers, stop = _start_inputs(cfg, store), _stop_event()
+    if cfg.required_addresses() > 512:  # those bulbs stay dark; the dashboard marks them so it can be fixed there
+        log.warning("some lights run past DMX address 512 (last channel %d)", cfg.required_addresses())
+    store, stop = DmxStore(), _stop_event()
+    _exit_with_app(stop)
+    live = dashboard.Live(cfg, args.config, store, stop)
+    if args.dashboard_port:
+        _serve_or_exit(live, args.dashboard_port, stop)
+    receivers = _start_inputs(cfg, store)
 
     def report() -> None:
+        said = None
         while not stop.wait(5):
             seen = store.universes_seen()
-            if not seen:
-                log.info("no DMX received yet - check Lightkey's DMX output settings")
-            elif cfg.universe not in seen:
-                log.warning("receiving universe(s) %s but mapping uses universe %d", seen, cfg.universe)
+            now = "none" if not seen else "ok" if cfg.universe in seen else f"wrong {seen}"
+            if now != said:  # only when it changes, not every 5 seconds
+                if now == "none":
+                    log.info("no DMX received yet - check Lightkey's DMX output settings")
+                elif now != "ok":
+                    log.warning("receiving universe(s) %s but mapping uses universe %d", seen, cfg.universe)
+            said = now
     threading.Thread(target=report, daemon=True).start()
 
-    log.info("relaying DMX universe %d (%d lights) to %d bridge(s), %d amaran light(s)", cfg.universe,
-             cfg.light_count, len(cfg.bridges), len(cfg.amaran))
-    live = dashboard.Live(cfg, args.config, store, stop)
-    streamers = _stream_all(cfg, [(lambda i=i: live.frame(i)) for i in range(len(mappings))], stop)
+    log.info("relaying DMX universe %d (%d lights) to %d bridge(s)", cfg.universe, cfg.light_count, len(cfg.bridges))
+    streamers = _stream_all(cfg, live.bridges, [(lambda i=i: live.frame(i)) for i in range(len(cfg.bridges))], stop,
+                            relocate=live.relocate)
     live.streamers = streamers
-    if cfg.amaran:  # only touch Bluetooth when an amaran light is set up
-        live.start_amaran(stop)
     if args.dashboard_port:
         threading.Thread(target=live.poll_bridges, args=(stop,), daemon=True).start()
         threading.Thread(target=live.poll_lightkey, args=(stop,), daemon=True).start()
-        dashboard.serve(live, args.dashboard_port, stop)
     if args.status:
         threading.Thread(target=_status_lines, args=(store, streamers, cfg, stop), daemon=True).start()
     _wait_streamers(stop)
@@ -205,7 +239,8 @@ def cmd_demo(args) -> None:
     from .demo import DemoLive
     stop = _stop_event()
     live = DemoLive(stop)
-    if not dashboard.serve(live, args.dashboard_port, stop):
+    _exit_with_app(stop)
+    if not _serve_or_exit(live, args.dashboard_port, stop):
         sys.exit(f"error: port {args.dashboard_port} is busy (is the relay or the app running?)")
     if args.status:
         def status() -> None:
@@ -225,8 +260,10 @@ def _status_lines(store: DmxStore, streamers: list[HueStreamer], cfg: cfgmod.Con
     last = [s.frames_sent for s in streamers]
     while not stop.wait(1.0):
         now = [s.frames_sent for s in streamers]
-        rates, last = [n - p for n, p in zip(now, last)], now
-        age = None if store.last_rx is None else round(time.monotonic() - store.last_rx, 1)
+        # frames that the bridge says it isn't playing don't count
+        rates, last = [0 if s.healthy is False else n - p for s, n, p in zip(streamers, now, last)], now
+        age = store.age(cfg.universe)
+        age = None if age is None else round(age, 1)
         print("@status " + json.dumps({
             "fps": min(rates, default=0), "dmx_age": age, "universes": store.universes_seen(),
             "universe": cfg.universe, "lights": cfg.light_count,
@@ -255,7 +292,7 @@ def cmd_test(args) -> None:
         offset += len(b.channels)
     print(f"Pattern '{args.pattern}' at {args.hz} Hz on {total} light(s), {len(cfg.bridges)} bridge(s). Ctrl-C to stop.")
     stop = _stop_event()
-    _stream_all(cfg, frames, stop)
+    _stream_all(cfg, [HueBridge(b.ip, b.app_key, b.client_key) for b in cfg.bridges], frames, stop)
     _wait_streamers(stop)
 
 
@@ -292,7 +329,7 @@ def main(argv: list[str] | None = None) -> None:
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     try:
         args.func(args)
-    except (HueError, ValueError, FileNotFoundError) as exc:
+    except (HueError, ValueError, OSError) as exc:
         sys.exit(f"error: {exc}")
 
 

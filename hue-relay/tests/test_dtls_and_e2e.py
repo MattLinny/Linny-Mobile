@@ -70,6 +70,9 @@ class StubBridge:
     def set_streaming(self, area_id, active, timeout=10):
         pass
 
+    def area_active(self, area_id):
+        return True
+
 
 def test_artnet_to_hue_stream_end_to_end():
     fake = FakeBridge()

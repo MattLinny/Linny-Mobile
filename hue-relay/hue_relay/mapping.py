@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import time
 from dataclasses import dataclass
 
 from .dmx import DmxStore
@@ -83,7 +82,8 @@ class Mapping:
     def frame(self, store: DmxStore) -> dict[int, Color16]:
         """Current color for every mapped Hue channel."""
         data = store.get(self.universe)
-        lost = store.last_rx is None or time.monotonic() - store.last_rx > self.signal_timeout_s
+        age = store.age(self.universe)
+        lost = age is None or age > self.signal_timeout_s
         if data is None or (lost and self.on_signal_loss == "blackout"):
             return {ch: (0, 0, 0) for ch in self.channels}
         if lost and self._last:

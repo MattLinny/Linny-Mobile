@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +16,7 @@ except ModuleNotFoundError:  # Python 3.10
 from .mapping import LAYOUTS, Mapping
 
 DEFAULT_PATH = Path("hue-relay.toml")
+_save_lock = threading.Lock()
 
 
 @dataclass
@@ -26,7 +28,7 @@ class BridgeConfig:
     area_id: str = ""
     channels: list[int] = field(default_factory=lambda: list(range(10)))
     addresses: dict[int, int] = field(default_factory=dict)  # Hue channel -> its own DMX address; others follow on
-
+    bridge_id: str = ""  # the bridge's own id, to find it again if its address changes
 
     @property
     def ready(self) -> bool:
@@ -34,19 +36,9 @@ class BridgeConfig:
 
 
 @dataclass
-class AmaranConfig:
-    """An amaran light (added in the amaran app), patched in Lightkey as dimmer + colour temperature."""
-    name: str = ""
-    node: int = 0            # its mesh address in the amaran app
-    address: int = 1         # first DMX address, on the relay's universe
-    kelvin_min: int = 2700   # colour temperature at channel 2 = 0
-    kelvin_max: int = 6500   # ... and at 255
-
-
-@dataclass
 class Config:
     bridges: list[BridgeConfig] = field(default_factory=list)
-    amaran: list[AmaranConfig] = field(default_factory=list)
+    pending: list[BridgeConfig] = field(default_factory=list)  # paired, but no Entertainment area picked yet
     artnet: bool = True
     artnet_bind: str = "0.0.0.0"
     sacn: bool = False
@@ -70,6 +62,11 @@ class Config:
 
     def bridge(self, ip: str) -> BridgeConfig | None:
         return next((b for b in self.bridges if b.ip == ip), None)
+
+    def set_aside_pending(self) -> None:
+        """Leave only bridges that can stream in `bridges`; the rest keep their keys in `pending`."""
+        self.pending += [b for b in self.bridges if not b.ready]
+        self.bridges = [b for b in self.bridges if b.ready]
 
     def light_addresses(self) -> list[list[int]]:
         """Each bridge's light addresses, in patch order. A light with its own address keeps it; every other
@@ -98,24 +95,15 @@ class Config:
     def address_issues(self) -> dict[tuple[int, int], str]:
         """(bridge, channel) -> what's wrong with that light's address: past 512, or sharing channels."""
         fp, issues = self.footprint, {}
-        spans = [(a, a + fp - 1, (i, ch), None) for i, (b, row) in enumerate(zip(self.bridges, self.light_addresses()))
+        spans = [(a, a + fp - 1, (i, ch)) for i, (b, row) in enumerate(zip(self.bridges, self.light_addresses()))
                  for ch, a in zip(b.channels, row)]
-        spans += [(a.address, a.address + 1, None, a.name) for a in self.amaran]
-        for start, end, key, _ in spans:
-            if key is None:
-                continue
+        for start, end, key in spans:
             if end > 512:
                 issues[key] = "Past address 512"
                 continue
-            for s2, e2, k2, name in spans:
-                if k2 != key and start <= e2 and s2 <= end:
-                    issues[key] = f"Overlaps {name}" if name else "Overlaps another bulb"
-                    break
+            if any(k2 != key and start <= e2 and s2 <= end for s2, e2, k2 in spans):
+                issues[key] = "Overlaps another bulb"
         return issues
-
-    def next_free_address(self) -> int:
-        """First address after the Hue lights and any amaran lights."""
-        return max([self.required_addresses() + 1] + [a.address + 2 for a in self.amaran])
 
 
 def load(path: Path) -> Config:
@@ -126,7 +114,8 @@ def load(path: Path) -> Config:
         bridges = [BridgeConfig(ip=b.get("ip", ""), app_key=b.get("app_key", ""),
                                 client_key=b.get("client_key", ""), area_id=b.get("area_id", ""),
                                 channels=b.get("channels", list(range(10))),
-                                addresses={int(k): int(v) for k, v in b.get("addresses", {}).items()})
+                                addresses={int(k): int(v) for k, v in b.get("addresses", {}).items()},
+                                bridge_id=b.get("bridge_id", ""))
                    for b in raw["bridges"]]
     elif "bridge" in raw:  # single-bridge format from before [[bridges]]
         old = raw["bridge"]
@@ -144,9 +133,6 @@ def load(path: Path) -> Config:
         universe=mapping.get("universe", 0), first_address=mapping.get("first_address", 1),
         layout=mapping.get("layout") or {3: "rgb", 6: "rgb16"}.get(mapping.get("channels_per_light", 3), "?"),
         lightkey_project=raw.get("lightkey", {}).get("project", ""),
-        amaran=[AmaranConfig(name=a.get("name", ""), node=int(a.get("node", 0)), address=int(a.get("address", 1)),
-                             kelvin_min=int(a.get("kelvin_min", 2700)), kelvin_max=int(a.get("kelvin_max", 6500)))
-                for a in raw.get("amaran", [])],
     )
     if cfg.on_signal_loss not in ("hold", "blackout"):
         raise ValueError("output.on_signal_loss must be 'hold' or 'blackout'")
@@ -182,7 +168,7 @@ def save(cfg: Config, path: Path) -> None:
         "# Bridges in patch order: the first bridge's lights come first in Lightkey, then the next bridge's.",
         "# channels = the Hue channel for each of that bridge's lights, in the order they are patched.",
     ]
-    for b in cfg.bridges:
+    for b in [*cfg.bridges, *cfg.pending]:
         lines += [
             "",
             "[[bridges]]",
@@ -190,21 +176,18 @@ def save(cfg: Config, path: Path) -> None:
             f'app_key = "{b.app_key}"',
             f'client_key = "{b.client_key}"',
             f'area_id = "{b.area_id}"',
+            f'bridge_id = "{b.bridge_id}"',
             f"channels = {b.channels}",
         ]
         if b.addresses:  # lights with their own address; the rest follow on from the light before
             lines.append("addresses = { " + ", ".join(f'"{c}" = {a}' for c, a in sorted(b.addresses.items())) + " }")
-    for a in cfg.amaran:
-        lines += [
-            "",
-            "[[amaran]]  # dimmer at address, colour temperature at address + 1",
-            f"name = {json.dumps(a.name)}",
-            f"node = {a.node}",
-            f"address = {a.address}",
-            f"kelvin_min = {a.kelvin_min}",
-            f"kelvin_max = {a.kelvin_max}",
-        ]
     lines.append("")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # holds the bridge keys
-    with os.fdopen(fd, "w") as f:
-        f.write("\n".join(lines))
+    path = Path(os.path.realpath(path))
+    tmp = path.with_name(f".{path.name}.tmp")
+    with _save_lock:  # write beside it, then swap: a crash midway can't lose the bridge keys
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)

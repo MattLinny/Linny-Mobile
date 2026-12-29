@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import errno
+import logging
 import socket
 import struct
+import sys
 import threading
 import time
+
+log = logging.getLogger("hue_relay")
 
 ARTNET_PORT = 6454
 SACN_PORT = 5568
@@ -61,18 +66,19 @@ class DmxStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._universes: dict[int, bytes] = {}
-        self.last_rx: float | None = None  # monotonic time of the last packet
+        self._last: dict[int, float] = {}  # universe -> monotonic time of the last packet used
         self.packets: dict[int, int] = {}  # packets used per universe, for the dashboard's rate
-        self._sources: dict[int, dict[str, dict]] = {}  # universe -> source -> {name, priority, seen}
+        self._sources: dict[int, dict[str, dict]] = {}  # universe -> source -> {ip, name, priority, seen}
         self._owner: dict[int, str] = {}
+        self.problem: str | None = None  # why nothing can be received, for the dashboard
 
     def update(self, universe: int, data: bytes, source: str | None = None, name: str = "",
-               priority: int = 100) -> None:
+               priority: int = 100, ip: str | None = None) -> None:
         now = time.monotonic()
         with self._lock:
             if source is not None:
                 srcs = self._sources.setdefault(universe, {})
-                srcs[source] = {"name": name, "priority": priority, "seen": now}
+                srcs[source] = {"ip": ip or source, "name": name, "priority": priority, "seen": now}
                 owner = self._owner.get(universe)
                 cur = srcs.get(owner) if owner else None
                 if cur is None or now - cur["seen"] > SOURCE_TIMEOUT_S or priority > cur["priority"]:
@@ -81,14 +87,31 @@ class DmxStore:
                     return
             self._universes[universe] = bytes(data).ljust(512, b"\x00")
             self.packets[universe] = self.packets.get(universe, 0) + 1
-            self.last_rx = now
+            self._last[universe] = now
+
+    def leave(self, universe: int, source: str) -> None:
+        """A sender said it is finished: another one may take over straight away."""
+        with self._lock:
+            self._sources.get(universe, {}).pop(source, None)
+
+    @property
+    def last_rx(self) -> float | None:
+        """Monotonic time of the last packet on any universe."""
+        with self._lock:
+            return max(self._last.values(), default=None)
+
+    def age(self, universe: int) -> float | None:
+        """Seconds since this universe last arrived; None if it never has."""
+        with self._lock:
+            last = self._last.get(universe)
+        return None if last is None else time.monotonic() - last
 
     def senders(self, universe: int) -> list[dict]:
         """Machines sending this universe lately, the one being followed first."""
         now = time.monotonic()
         with self._lock:
             owner = self._owner.get(universe)
-            out = [{"source": k, "name": v["name"], "following": k == owner}
+            out = [{"source": v["ip"], "name": v["name"], "following": k == owner}
                    for k, v in self._sources.get(universe, {}).items() if now - v["seen"] <= SOURCE_TIMEOUT_S]
         return sorted(out, key=lambda x: not x["following"])
 
@@ -111,46 +134,164 @@ def _udp_socket(bind: str, port: int) -> socket.socket:
 
 
 class _Receiver(threading.Thread):
-    def __init__(self, store: DmxStore, sock: socket.socket, parse, source=None) -> None:
+    """Feeds one socket's packets to the store. Given a function instead of a socket, it opens the socket itself
+    and keeps trying if the port isn't available yet."""
+
+    def __init__(self, store: DmxStore, sock, parse, source=None) -> None:
         super().__init__(daemon=True)
-        self._store, self._sock, self._parse = store, sock, parse
+        self._store, self._parse = store, parse
+        self._open = sock if callable(sock) else None
+        self._sock: socket.socket | None = None if callable(sock) else sock
         self._source = source  # packet -> (name, priority), to tell senders apart
         self._halt = threading.Event()
+        self._last_seq: dict[tuple[int, str], int] = {}
+        self._warned = ""
+        if self._open:
+            self._try_open()
+
+    def _warn(self, text: str) -> None:
+        if text != self._warned:
+            log.warning(text)
+        self._warned = text
+
+    def _try_open(self) -> None:
+        try:
+            self._sock = self._open()
+            self._warned = ""
+        except OSError as exc:
+            self._warn(f"DMX input unavailable: {exc}")
+
+    def _tick(self) -> None:
+        """Called several times a second."""
 
     def run(self) -> None:
-        self._sock.settimeout(0.25)
         while not self._halt.is_set():
+            if self._sock is None:
+                self._try_open()
+                if self._sock is None:
+                    self._halt.wait(3)
+                    continue
+            self._sock.settimeout(0.25)
             try:
+                self._tick()
                 packet, addr = self._sock.recvfrom(1500)
             except socket.timeout:
                 continue
             except OSError:
+                if self._open is None or self._halt.is_set():
+                    return
+                self._sock.close()
+                self._sock = None
+                continue
+            try:
+                self._handle(packet, addr[0])
+            except Exception as exc:  # noqa: BLE001 - one odd packet must not end the input
+                self._warn(f"ignored a DMX packet: {type(exc).__name__}: {exc}")
+
+    def _handle(self, packet: bytes, ip: str) -> None:
+        if (parsed := self._parse(packet)) is None:
+            return
+        universe, data = parsed
+        if self._source is None:
+            self._store.update(universe, data, source=f"artnet:{ip}", ip=ip)
+            return
+        # sACN: the sender's own id too, so two programs on one Mac (or its Art-Net) are told apart
+        key, seq, options = f"sacn:{ip}:{packet[22:38].hex()}", packet[111], packet[112]
+        if options & 0x80:  # preview data, not meant for the lights
+            return
+        if options & 0x40:  # the sender is stopping
+            self._store.leave(universe, key)
+            self._last_seq.pop((universe, key), None)
+            return
+        last = self._last_seq.get((universe, key))
+        if last is not None:  # late or duplicated on the way (e.g. arriving over both Wi-Fi and Ethernet)
+            behind = (last - seq) & 0xFF
+            if 0 < behind < 20:
                 return
-            if (parsed := self._parse(packet)) is not None:
-                name, priority = self._source(packet) if self._source else ("", 100)
-                self._store.update(*parsed, source=addr[0], name=name, priority=priority)
+        self._last_seq[(universe, key)] = seq
+        name, priority = self._source(packet)
+        self._store.update(universe, data, source=key, name=name, priority=priority, ip=ip)
 
     def stop(self) -> None:
         self._halt.set()
-        self.join(timeout=1)
-        self._sock.close()
+        if self.is_alive():
+            self.join(timeout=1)
+        if self._sock is not None:
+            self._sock.close()
+
+
+# macOS's protocol-independent multicast options: unlike IP_ADD_MEMBERSHIP they take an interface, so the
+# signal is found whether it arrives over Ethernet, Wi-Fi or from this Mac.
+_MCAST_JOIN_GROUP, _MCAST_LEAVE_GROUP = 80, 81
+_SKIP_INTERFACES = ("utun", "awdl", "llw", "gif", "stf", "anpi", "ap", "nan")
+
+
+def _join(sock: socket.socket, universe: int, rejoin: bool = False) -> bool:
+    """Join this universe's sACN group on every network interface. True if at least one network took it."""
+    group = socket.inet_aton(f"239.255.{universe >> 8}.{universe & 0xFF}")
+    joined = False
+    if sys.platform == "darwin":
+        for index, name in socket.if_nameindex():
+            if name.startswith(_SKIP_INTERFACES):
+                continue
+            req = struct.pack("=I", index) + struct.pack("=BBH4s", 16, 2, 0, group).ljust(128, b"\0")
+            if rejoin:
+                try:
+                    sock.setsockopt(socket.IPPROTO_IP, _MCAST_LEAVE_GROUP, req)
+                except OSError:
+                    pass
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, _MCAST_JOIN_GROUP, req)
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:  # in use = already a member
+                    continue
+            joined = joined or not name.startswith("lo")
+        return joined
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, group + struct.pack("!I", 0))
+        return True
+    except OSError as exc:
+        return exc.errno == errno.EADDRINUSE
+
+
+class _SacnReceiver(_Receiver):
+    """Keeps its multicast membership up: networks can appear after we start, or change under us."""
+
+    JOIN_S, QUIET_S = 5.0, 15.0
+
+    def __init__(self, store: DmxStore, sock, universes: list[int]) -> None:
+        self._universes, self._next_join, self._member_of = universes, 0.0, None
+        self._renewed = 0.0
+        super().__init__(store, sock, parse_sacn, sacn_source)
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        if now < self._next_join:
+            return
+        self._next_join = now + self.JOIN_S
+        ages = [self._store.age(u) for u in self._universes]
+        quiet = all(a is None or a > self.QUIET_S for a in ages)
+        # Nothing arriving: leave and join again, which makes the network send us the signal anew.
+        rejoin = quiet and now - self._renewed >= self.QUIET_S and self._member_of is self._sock
+        if rejoin:
+            self._renewed = now
+        ok = all([_join(self._sock, u, rejoin) for u in self._universes])
+        self._member_of = self._sock
+        self._store.problem = None if ok else "No network"
+        if ok:
+            self._warned = ""
+        else:
+            self._warn("sACN input: no network to listen on yet, still trying")
 
 
 def start_artnet(store: DmxStore, bind: str = "0.0.0.0", port: int = ARTNET_PORT) -> _Receiver:
-    rx = _Receiver(store, _udp_socket(bind, port), parse_artnet)
+    rx = _Receiver(store, lambda: _udp_socket(bind, port), parse_artnet)
     rx.start()
     return rx
 
 
 def start_sacn(store: DmxStore, universes: list[int], bind: str = "0.0.0.0",
                port: int = SACN_PORT) -> _Receiver:
-    sock = _udp_socket(bind, port)
-    for universe in universes:  # multicast group 239.255.<hi>.<lo>
-        group = socket.inet_aton(f"239.255.{universe >> 8}.{universe & 0xFF}")
-        try:
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, group + struct.pack("!I", 0))
-        except OSError:
-            pass  # unicast sACN still works if multicast isn't available
-    rx = _Receiver(store, sock, parse_sacn, sacn_source)
+    rx = _SacnReceiver(store, lambda: _udp_socket(bind, port), universes)
     rx.start()
     return rx

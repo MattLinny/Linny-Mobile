@@ -7,13 +7,14 @@ import logging
 import os
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config as cfgmod
 from . import lightkey
 from .dmx import DmxStore
-from .hue_rest import HueBridge, HueError, discover_bridges
+from .hue_rest import HueBridge, HueError, bridge_identity, discover_bridges, find_bridge
 from .mapping import LAYOUTS, Mapping, display_rgb
 
 log = logging.getLogger("hue_relay")
@@ -76,62 +77,7 @@ class Live:
         self._lock = threading.Lock()
         self._rates: tuple[float, dict[int, int], dict[int, float]] = (time.monotonic(), {}, {})
         self._fps: tuple[float, list[int], list[int]] = (time.monotonic(), [], [])
-        self.amaran: list = []                 # AmaranOutput per cfg.amaran entry, started by start_amaran()
-        self.amaran_available: list[dict] = []  # lights in the amaran app (name, node), refreshed by the poller
-        self.amaran_keys: str | None = None     # where the mesh keys come from: "amaran app" / "saved copy"
-
-    # --- amaran lights (Bluetooth) ---
-
-    def _amaran_look(self, i: int):
-        from .amaran import Look, dmx_look
-        if i >= len(self.cfg.amaran):
-            return None
-        a, store = self.cfg.amaran[i], self.store
-        data = store.get(self.cfg.universe)
-        if data is None or a.address + 1 > len(data):
-            return None
-        if store.last_rx is None or time.monotonic() - store.last_rx > self.cfg.signal_timeout_s:
-            return Look(False, 0, a.kelvin_min) if self.cfg.on_signal_loss == "blackout" else None
-        return dmx_look(data[a.address - 1], data[a.address], a.kelvin_min, a.kelvin_max)
-
-    def start_amaran(self, stop: threading.Event) -> None:
-        """One Bluetooth connection per amaran light. Only called when some are configured."""
-        from .amaran import AmaranOutput
-        for i, a in enumerate(self.cfg.amaran):
-            out = AmaranOutput(a.name, a.node, lambda i=i: self._amaran_look(i), kelvin_range=(a.kelvin_min, a.kelvin_max))
-            self.amaran.append(out)
-            threading.Thread(target=out.run, args=(stop,), daemon=False, name=f"stream-amaran-{a.node}").start()
-
-    def refresh_amaran_available(self) -> None:
-        from .amaran import amaran_fixtures, mesh_source
-        try:
-            self.amaran_available, self.amaran_keys = amaran_fixtures(), mesh_source()
-        except Exception:  # noqa: BLE001 - the amaran app's database is optional
-            self.amaran_available, self.amaran_keys = [], None
-
-    def amaran_add(self, node: int) -> None:
-        self.refresh_amaran_available()
-        fx = next((f for f in self.amaran_available if f["node"] == node), None)
-        if fx is None:
-            raise ValueError("that light isn't in the amaran app")
-        if any(a.node == node for a in self.cfg.amaran):
-            raise ValueError("already added")
-        self.cfg.amaran.append(cfgmod.AmaranConfig(name=fx["name"], node=node, address=self.cfg.next_free_address()))
-        self.restart()
-
-    def amaran_remove(self, i: int) -> None:
-        del self.cfg.amaran[i]
-        self.restart()
-
-    def amaran_patch(self, i: int, address: int) -> None:
-        if not 1 <= address <= 511:
-            raise ValueError("address 1-511")
-        self.cfg.amaran[i].address = address  # the output reads the patch live
-        cfgmod.save(self.cfg, self.cfg_path)
-
-    def amaran_identify(self, i: int) -> None:
-        if i < len(self.amaran):
-            self.amaran[i].identify()
+        self._cloud_look = float("-inf")  # when Philips' online lookup was last asked for a missing bridge
 
     # --- streaming ---
 
@@ -171,6 +117,22 @@ class Live:
         cfgmod.save(self.cfg, self.cfg_path)
         self.mappings = self.cfg.mappings()
 
+    def relocate(self, i: int) -> bool:
+        """Bridge i can't be reached: look for it at another address (the router may have moved it)."""
+        bcfg = self.cfg.bridges[i]
+        if not bcfg.bridge_id:
+            return False
+        cloud = time.monotonic() - self._cloud_look > 600  # the local lookup usually does it
+        if cloud:
+            self._cloud_look = time.monotonic()
+        ip = find_bridge(bcfg.bridge_id, cloud=cloud)
+        if not ip or ip == bcfg.ip:
+            return False
+        log.info("bridge %s has moved to %s", bcfg.ip, ip)
+        bcfg.ip = self.bridges[i].ip = ip
+        cfgmod.save(self.cfg, self.cfg_path)
+        return True
+
     # --- adding and removing bridges ---
 
     def restart(self) -> None:
@@ -197,7 +159,9 @@ class Live:
             pass
         found = []
         for ip in dict.fromkeys(ips):
-            found.append({**_bridge_identity(ip), "paired": any(b.ip == ip for b in self.cfg.bridges)})
+            who = bridge_identity(ip)
+            found.append({**who, "paired": any(b.ip == ip or (b.bridge_id and b.bridge_id == who["bridge_id"])
+                                               for b in self.cfg.bridges)})
         return found
 
     def start_pairing(self, ip: str) -> None:
@@ -208,21 +172,38 @@ class Live:
             raise ValueError("already pairing")
         if any(b.ip == ip for b in self.cfg.bridges):
             raise ValueError("that bridge is already added")
-        self.pairing = {"ip": ip, "status": "waiting", **_bridge_identity(ip), "started": time.time()}
+        self.pairing = {"ip": ip, "status": "waiting", **bridge_identity(ip), "started": time.time()}
 
         def work() -> None:
             bridge, mine = HueBridge(ip), self.pairing
             try:
-                bridge.pair(wait_s=45, cancelled=lambda: self.pairing is not mine)
-                self._pair_keys[ip] = (bridge.app_key, bridge.client_key)
-                areas = bridge.entertainment_areas()
+                areas = self._areas_with_saved_keys(ip)  # paired before, no area picked then
+                if areas is None:
+                    bridge.pair(wait_s=45, cancelled=lambda: self.pairing is not mine)
+                    self._pair_keys[ip] = (bridge.app_key, bridge.client_key)
+                    self.cfg.pending = [b for b in self.cfg.pending if b.ip != ip] + [cfgmod.BridgeConfig(
+                        ip=ip, app_key=bridge.app_key, client_key=bridge.client_key, channels=[],
+                        bridge_id=mine.get("bridge_id", ""))]
+                    cfgmod.save(self.cfg, self.cfg_path)  # keep the keys even if no area is picked now
+                    areas = bridge.entertainment_areas()
                 result = {"status": "paired",
                           "areas": [{"id": a.id, "name": a.name, "lights": len(a.channels)} for a in areas]}
-            except (HueError, OSError) as exc:
+            except Exception as exc:  # noqa: BLE001 - shown in the sheet, which would otherwise wait forever
                 result = {"status": "error", "error": str(exc)}
             if self.pairing is mine:  # not cancelled meanwhile
                 self.pairing = {**mine, **result}
         threading.Thread(target=work, daemon=True).start()
+
+    def _areas_with_saved_keys(self, ip: str) -> list | None:
+        saved = next((b for b in self.cfg.pending if b.ip == ip and b.app_key and b.client_key), None)
+        if saved is None:
+            return None
+        try:
+            areas = HueBridge(ip, saved.app_key, saved.client_key).entertainment_areas()
+        except HueError:
+            return None  # the bridge no longer accepts them: pair again
+        self._pair_keys[ip] = (saved.app_key, saved.client_key)
+        return areas
 
     def refresh_areas(self) -> None:
         ip = self.pairing.get("ip")
@@ -242,7 +223,9 @@ class Live:
             raise ValueError("no such Entertainment area")
         app_key, client_key = self._pair_keys[ip]
         self.cfg.bridges.append(cfgmod.BridgeConfig(ip=ip, app_key=app_key, client_key=client_key, area_id=area.id,
-                                                    channels=[c for c, _ in area.channels][:20]))
+                                                    channels=[c for c, _ in area.channels][:20],
+                                                    bridge_id=self.pairing.get("bridge_id", "")))
+        self.cfg.pending = [b for b in self.cfg.pending if b.ip != ip]
         self.pairing = {}
         self.restart()
 
@@ -351,28 +334,45 @@ class Live:
     def poll_lightkey(self, stop: threading.Event) -> None:
         n = 0
         while True:
-            if n % 20 == 0:  # look for new projects every minute
-                self.lk_candidates = lightkey.find_projects()
-            self.lk_open = lightkey.lightkey_documents()[0]
-            self.load_lightkey()  # re-read when the file is saved in Lightkey
-            if n % 3 == 0:
-                self.refresh_amaran_available()
+            try:
+                if n % 20 == 0:  # look for new projects every minute
+                    self.lk_candidates = lightkey.find_projects()
+                self.lk_open = lightkey.lightkey_documents()[0]
+                self.load_lightkey()  # re-read when the file is saved in Lightkey
+            except Exception as exc:  # noqa: BLE001 - e.g. a project deleted while looking; try again
+                log.debug("Lightkey project lookup: %s", exc)
             n += 1
             if stop.wait(3.0):
                 return
 
     def poll_bridges(self, stop: threading.Event) -> None:
+        """Bridge details for the dashboard. Asked less often while a bridge streams: it has a show to play."""
+        due = [0.0] * len(self.bridges)
         while True:
-            for i, (bcfg, bridge) in enumerate(zip(self.cfg.bridges, self.bridges)):
-                try:
-                    self.info[i] = _bridge_details(bridge, bcfg.area_id)
-                    self._save_cache()
-                except HueError as exc:
-                    self.info[i] = {**self.info[i], "error": "Can't reach bridge" if "cannot reach" in str(exc) else str(exc)}
-                except (OSError, KeyError, IndexError, ValueError) as exc:
-                    self.info[i] = {**self.info[i], "error": str(exc)}
-            if stop.wait(3.0):
+            for i, bridge in enumerate(self.bridges):
+                if time.monotonic() < due[i]:
+                    continue
+                self._poll_bridge(i, bridge)
+                due[i] = time.monotonic() + (15.0 if self._playing(i) and "error" not in self.info[i] else 3.0)
+            if stop.wait(1.0):
                 return
+
+    def _playing(self, i: int) -> bool:
+        return i < len(self.streamers) and self.streamers[i].healthy is True
+
+    def _poll_bridge(self, i: int, bridge: HueBridge) -> None:
+        bcfg = self.cfg.bridges[i]
+        try:
+            self.info[i] = _bridge_details(bridge, bcfg.area_id)
+            self._save_cache()
+            found = self.info[i].get("bridge_id")
+            if found and not bcfg.bridge_id:  # remember who it is, to find it again at another address
+                bcfg.bridge_id = found
+                cfgmod.save(self.cfg, self.cfg_path)
+        except HueError as exc:
+            self.info[i] = {**self.info[i], "error": "Can't reach bridge" if "cannot reach" in str(exc) else str(exc)}
+        except Exception as exc:  # noqa: BLE001 - an odd reply must not end the polling
+            self.info[i] = {**self.info[i], "error": f"Unexpected reply from bridge ({type(exc).__name__})"}
 
     def _save_cache(self) -> None:
         keep = {b.ip: {k: v for k, v in info.items() if k != "error"}
@@ -399,7 +399,9 @@ class Live:
         if now - t0 >= 1.0 or len(rates) != len(self.streamers):
             counts = [s.frames_sent for s in self.streamers]
             if len(last) == len(counts):
-                rates = [round((n - p) / (now - t0)) for n, p in zip(counts, last)]
+                # frames the bridge says it isn't playing don't count
+                rates = [0 if s.healthy is False else round((n - p) / (now - t0))
+                         for s, n, p in zip(self.streamers, counts, last)]
             else:
                 rates = [0] * len(counts)
             self._fps = (now, counts, rates)
@@ -407,7 +409,8 @@ class Live:
 
     def snapshot(self) -> dict:
         cfg, store = self.cfg, self.store
-        age = None if store.last_rx is None else round(time.monotonic() - store.last_rx, 1)
+        age = store.age(cfg.universe)
+        age = None if age is None else round(age, 1)
         fps = self._bridge_fps()
         now = time.monotonic()
         data = store.get(cfg.universe)
@@ -445,6 +448,7 @@ class Live:
             area_channels = info.get("area_channels")
             bridges.append({
                 "index": i, "ip": bcfg.ip, "fps": fps[i] if i < len(fps) else 0,
+                "stalled": i < len(self.streamers) and self.streamers[i].healthy is False,
                 "name": info.get("name"), "model": info.get("model"), "zigbee_channel": info.get("zigbee_channel"),
                 "area": info.get("area"), "error": info.get("error"), "lights": lights,
                 "others": info.get("others", []), "firmware": info.get("firmware"),
@@ -452,12 +456,6 @@ class Live:
                 "area_channels": area_channels,
                 "order_matches": area_channels is None or sorted(area_channels) == sorted(bcfg.channels),
             })
-        amaran = []
-        for i, a in enumerate(cfg.amaran):
-            raw = list(data[a.address - 1:a.address + 1]) if data is not None and a.address + 1 <= len(data) else [0, 0]
-            out = self.amaran[i].snapshot() if i < len(self.amaran) else {"state": "starting"}
-            amaran.append({"index": i, "name": a.name, "node": a.node, "address": a.address,
-                           "kelvin_min": a.kelvin_min, "kelvin_max": a.kelvin_max, "dmx": raw, **out, "lightkey": None})
         lk = None
         if self.lk_project:
             flat = [l for b in bridges for l in b["lights"]]
@@ -471,7 +469,6 @@ class Live:
             unmatched = [{**f, "rgb": display_rgb(lk_data, f["address"], cfg.layout if f.get("footprint") == cfg.footprint
                                                   else "rgb16" if f.get("footprint") == 6 else "rgb")}
                          for f in matched["unmatched"]]
-            unmatched = claim_amaran(amaran, unmatched)
             lk = {"name": self.lk_project["name"], "path": self.lk_project["path"],
                   "universe": uni, "unmatched": unmatched, "issues": matched["issues"]}
         return {
@@ -485,26 +482,12 @@ class Live:
                                                             *self.lk_candidates])],
             "input": {"sacn": cfg.sacn, "artnet": cfg.artnet, "universe": cfg.universe,
                       "first_address": cfg.first_address, "footprint": cfg.footprint, "layout": cfg.layout, "dmx_age": age,
-                      "senders": store.senders(cfg.universe),
+                      "problem": store.problem, "senders": store.senders(cfg.universe),
                       "universes": {str(u): r for u, r in sorted(self._universe_rates().items())}},
             "lights": cfg.light_count, "channels_needed": cfg.required_addresses(),
             "pairing": {k: v for k, v in self.pairing.items() if k != "started"},
             "bridges": bridges,
-            "amaran": amaran, "amaran_keys": self.amaran_keys,
-            "amaran_available": [f for f in self.amaran_available if not any(a.node == f["node"] for a in cfg.amaran)],
         }
-
-
-def claim_amaran(amaran: list[dict], unmatched: list[dict]) -> list[dict]:
-    """A Lightkey fixture at an amaran light's address is that light (not a 'fixture without a bulb')."""
-    rest = []
-    for f in unmatched:
-        a = next((a for a in amaran if a["address"] == f["address"]), None)
-        if a is not None and a["lightkey"] is None:
-            a["lightkey"] = {k: f.get(k) for k in ("name", "profile", "x", "y", "footprint")}
-        else:
-            rest.append(f)
-    return rest
 
 
 POWERUP = {"safety": "Warm white", "powerfail": "Recover after power loss", "last_on_state": "Last state",
@@ -517,15 +500,6 @@ def _light_color(light: dict) -> list[int] | None:
         return mirek_to_rgb(ct["mirek"])
     xy = light.get("color", {}).get("xy")
     return xy_to_rgb(xy["x"], xy["y"]) if xy else None
-
-
-def _bridge_identity(ip: str) -> dict:
-    """Name and model a bridge reports without pairing."""
-    try:
-        conf = HueBridge(ip)._request("GET", "/api/0/config", timeout=3)
-        return {"ip": ip, "name": conf.get("name"), "model": conf.get("modelid")}
-    except (HueError, OSError, ValueError):
-        return {"ip": ip, "name": None, "model": None}
 
 
 def _bridge_details(bridge: HueBridge, area_id: str) -> dict:
@@ -577,12 +551,22 @@ def _bridge_details(bridge: HueBridge, area_id: str) -> dict:
     presets = {b["powerup"] for c in channels.values() for b in c["bulbs"]}
     return {
         "name": conf.get("name"), "model": conf.get("modelid"), "zigbee_channel": conf.get("zigbeechannel"),
-        "firmware": conf.get("swversion"),
+        "firmware": conf.get("swversion"), "bridge_id": str(conf.get("bridgeid") or "").lower(),
         "area": {"name": area.get("metadata", {}).get("name"), "status": area.get("status")},
         "channels": channels, "area_channels": sorted(int(c) for c in channels), "others": others,
         "powerup_mixed": len(presets) > 1,
         "rooms": sorted(room_list, key=lambda r: r["name"].lower()),
     }
+
+
+def relay_at(port: int) -> bool:
+    """Whether another Hue Relay already answers on this port."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=2) as resp:
+            state = json.load(resp)
+        return "bridges" in state and "pairing" in state
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
@@ -625,22 +609,6 @@ def serve(live, port: int, stop: threading.Event) -> ThreadingHTTPServer | None:
                     return self._json({"ok": True})
                 if self.path == "/api/lightkey-browse":
                     return self._json({"ok": live.browse_lightkey()})
-                if self.path.startswith("/api/amaran-"):
-                    if self.path == "/api/amaran-add":
-                        live.amaran_add(int(body["node"]))
-                        return self._json({"ok": True})
-                    i = int(body["index"])
-                    if not 0 <= i < len(live.cfg.amaran):
-                        raise ValueError("no such amaran light")
-                    if self.path == "/api/amaran-remove":
-                        live.amaran_remove(i)
-                    elif self.path == "/api/amaran-patch":
-                        live.amaran_patch(i, int(body["address"]))
-                    elif self.path == "/api/amaran-identify":
-                        live.amaran_identify(i)
-                    else:
-                        return self._send(404, b"not found", "text/plain")
-                    return self._json({"ok": True})
                 if self.path in ("/api/pair", "/api/pair-areas", "/api/add-bridge", "/api/pair-cancel", "/api/input"):
                     if self.path == "/api/pair":
                         live.start_pairing(str(body["ip"]))

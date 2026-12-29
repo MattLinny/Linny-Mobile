@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import ssl
 import time
@@ -22,9 +23,29 @@ class Area:
     channels: list[tuple[int, str]]  # (channel_id, description of the bulb)
 
 
-def discover_bridges(timeout: float = 2.0) -> list[str]:
+def bridge_identity(ip: str) -> dict:
+    """Name, model and id a bridge reports without pairing."""
+    try:
+        conf = HueBridge(ip)._request("GET", "/api/0/config", timeout=3)
+        return {"ip": ip, "name": conf.get("name"), "model": conf.get("modelid"),
+                "bridge_id": str(conf.get("bridgeid") or "").lower()}
+    except (HueError, AttributeError):
+        return {"ip": ip, "name": None, "model": None, "bridge_id": ""}
+
+
+def find_bridge(bridge_id: str, cloud: bool = True) -> str | None:
+    """Where a known bridge is now (its router may have given it a new address)."""
+    for ip in discover_bridges(cloud=cloud):
+        if bridge_identity(ip)["bridge_id"] == bridge_id.lower():
+            return ip
+    return None
+
+
+def discover_bridges(timeout: float = 2.0, cloud: bool = True) -> list[str]:
     """Bridge IPs on this network: mDNS first (no internet needed), then Philips' discovery service."""
     found = _mdns_bridges(timeout)
+    if not cloud:
+        return found
     try:
         import certifi
         ctx = ssl.create_default_context(cafile=certifi.where())
@@ -81,9 +102,12 @@ class HueBridge:
             with urllib.request.urlopen(req, context=self._ssl, timeout=timeout) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
-            raise HueError(f"{method} {path}: HTTP {exc.code} {exc.read()[:200]!r}") from None
-        except (urllib.error.URLError, TimeoutError) as exc:
+            shown = path.replace(self.app_key, "…") if self.app_key else path  # errors reach the log and dashboard
+            raise HueError(f"{method} {shown}: HTTP {exc.code}") from None
+        except OSError as exc:  # includes URLError and timeouts
             raise HueError(f"cannot reach bridge at {self.ip}: {exc}") from None
+        except (http.client.HTTPException, ValueError) as exc:  # cut off mid-reply, or not JSON
+            raise HueError(f"unexpected reply from bridge at {self.ip} ({type(exc).__name__})") from None
 
     def pair(self, device_type: str = "hue-relay#lightkey", wait_s: float = 30.0, cancelled=lambda: False) -> None:
         """Register with the bridge; the link button must be pressed first. Stores the keys."""
@@ -126,6 +150,14 @@ class HueBridge:
         except (HueError, KeyError):
             return {}
         return {s["id"]: devices.get(s.get("owner", {}).get("rid"), "?") for s in services}
+
+    def area_active(self, area_id: str, timeout: float = 4) -> bool:
+        """Whether the bridge itself says it is streaming this area."""
+        try:
+            data = self._request("GET", f"/clip/v2/resource/entertainment_configuration/{area_id}", timeout=timeout)
+            return data["data"][0]["status"] == "active"
+        except (KeyError, IndexError, TypeError):
+            raise HueError(f"unexpected reply from bridge at {self.ip} (area status)") from None
 
     def set_streaming(self, area_id: str, active: bool, timeout: float = 10) -> None:
         self._request("PUT", f"/clip/v2/resource/entertainment_configuration/{area_id}",

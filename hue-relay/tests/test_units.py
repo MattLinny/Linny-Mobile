@@ -21,12 +21,14 @@ def test_artnet_ignores_other_packets():
     assert parse_artnet(b"garbage") is None
 
 
-def sacn_packet(universe: int, data: bytes, start_code: int = 0) -> bytes:
+def sacn_packet(universe: int, data: bytes, start_code: int = 0, seq: int = 0, options: int = 0,
+                cid: bytes = bytes(16), priority: int = 100) -> bytes:
     pkt = bytearray(126 + len(data))
     pkt[0:2] = (0x0010).to_bytes(2, "big")
     pkt[4:16] = b"ASC-E1.17\x00\x00\x00"
     pkt[18:22] = (4).to_bytes(4, "big")  # root vector
     pkt[40:44] = (2).to_bytes(4, "big")  # framing vector
+    pkt[22:38], pkt[108], pkt[111], pkt[112] = cid, priority, seq, options
     pkt[113:115] = universe.to_bytes(2, "big")
     pkt[123:125] = (len(data) + 1).to_bytes(2, "big")
     pkt[125] = start_code
